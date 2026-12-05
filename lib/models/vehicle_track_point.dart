@@ -146,5 +146,77 @@ List<BriefStopPin> extractBriefStops(
     lastStr = pt.createdAt;
   }
   flush();
-  return out;
+
+  // Merge consecutive stationary fragments at the same spot when the vehicle
+  // never actually drove >= 60m away between them (prevents parked GPS drift
+  // from producing 10 overlapping 20-35s pins on one parking bay).
+  if (out.length < 2) return out;
+  final merged = <BriefStopPin>[out.first];
+  for (var k = 1; k < out.length; k++) {
+    final prev = merged.last;
+    final cur = out[k];
+    final sep = distCalc.as(LengthUnit.Meter, prev.point, cur.point);
+    var leftSpot = sep > 60;
+    if (!leftSpot) {
+      for (var pIdx = prev.pointIndex; pIdx <= cur.pointIndex && pIdx < points.length; pIdx++) {
+        if (!points[pIdx].hasPoint) continue;
+        if (distCalc.as(LengthUnit.Meter, prev.point, points[pIdx].toLatLng()) > 60) {
+          leftSpot = true;
+          break;
+        }
+      }
+    }
+    if (!leftSpot) {
+      final combinedDur = prev.dwellSeconds + cur.dwellSeconds;
+      merged[merged.length - 1] = BriefStopPin(
+        latitude: (prev.latitude + cur.latitude) / 2,
+        longitude: (prev.longitude + cur.longitude) / 2,
+        dwellSeconds: combinedDur > 3600 ? 3600 : combinedDur,
+        startTime: prev.startTime,
+        endTime: cur.endTime,
+        pointIndex: prev.pointIndex,
+      );
+    } else {
+      merged.add(cur);
+    }
+  }
+  return merged;
+}
+
+/// Visual cluster of [BriefStopPin]s sitting within [radiusMeters] of each
+/// other (for routes that revisit the same gate/intersection multiple times).
+class BriefStopCluster {
+  const BriefStopCluster({required this.stops});
+
+  final List<BriefStopPin> stops;
+
+  BriefStopPin get primary => stops.first;
+  LatLng get point => primary.point;
+  int get count => stops.length;
+}
+
+List<BriefStopCluster> clusterBriefStops(
+  List<BriefStopPin> stops, {
+  double radiusMeters = 45,
+}) {
+  if (stops.isEmpty) return const <BriefStopCluster>[];
+  const distCalc = Distance();
+  final clusters = <List<BriefStopPin>>[];
+
+  for (final stop in stops) {
+    List<BriefStopPin>? target;
+    for (final c in clusters) {
+      if (distCalc.as(LengthUnit.Meter, c.first.point, stop.point) <=
+          radiusMeters) {
+        target = c;
+        break;
+      }
+    }
+    if (target != null) {
+      target.add(stop);
+    } else {
+      clusters.add(<BriefStopPin>[stop]);
+    }
+  }
+  return clusters.map((c) => BriefStopCluster(stops: c)).toList();
 }

@@ -72,5 +72,28 @@ void main() {
       expect(pins.first.dwellLabel, '1m 20s');
       expect(pins.first.timeRangeLabel, '08:14 - 08:15');
     });
+
+    test('coalesces stationary drift fragments at the same parking spot and clusters nearby pins', () {
+      final pts = <VehicleTrackPoint>[
+        const VehicleTrackPoint(latitude: 30.9075, longitude: 75.7680, speed: 0, createdAt: '2026-12-05 21:00:00'),
+        const VehicleTrackPoint(latitude: 30.90752, longitude: 75.76801, speed: 0, createdAt: '2026-12-05 21:00:35'),
+        // Gap > 420s at same parked spot without moving >= 60m
+        const VehicleTrackPoint(latitude: 30.90753, longitude: 75.76802, speed: 0, createdAt: '2026-12-05 21:10:00'),
+        const VehicleTrackPoint(latitude: 30.90754, longitude: 75.76803, speed: 0, createdAt: '2026-12-05 21:10:30'),
+      ];
+      final pins = extractBriefStops(pts, minDwellSeconds: 20);
+      expect(pins.length, 1);
+      expect(pins.first.dwellSeconds, 65);
+
+      // Re-visiting same spot later in the day produces separate stop pins, clustered for map display.
+      final clusters = clusterBriefStops(const <BriefStopPin>[
+        BriefStopPin(latitude: 30.9075, longitude: 75.7680, dwellSeconds: 30, startTime: '08:00', endTime: '08:01', pointIndex: 1),
+        BriefStopPin(latitude: 30.90755, longitude: 75.76805, dwellSeconds: 45, startTime: '14:00', endTime: '14:01', pointIndex: 50),
+        BriefStopPin(latitude: 30.9200, longitude: 75.7800, dwellSeconds: 25, startTime: '15:00', endTime: '15:00', pointIndex: 80),
+      ]);
+      expect(clusters.length, 2);
+      expect(clusters.first.count, 2);
+      expect(clusters.last.count, 1);
+    });
   });
 }

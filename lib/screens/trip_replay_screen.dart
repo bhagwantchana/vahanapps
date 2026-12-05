@@ -46,7 +46,9 @@ class _TripReplayScreenState extends State<TripReplayScreen>
   VehicleRecord? _vehicle;
   List<VehicleTrackPoint> _points = <VehicleTrackPoint>[];
   List<BriefStopPin> _briefStops = const <BriefStopPin>[];
-  BriefStopPin? _selectedBriefStop;
+  List<BriefStopCluster> _briefClusters = const <BriefStopCluster>[];
+  BriefStopCluster? _selectedCluster;
+  int _selectedClusterStopIndex = 0;
   bool _loading = false;
   String _error = '';
 
@@ -152,11 +154,14 @@ class _TripReplayScreenState extends State<TripReplayScreen>
       );
       final points = _dedupeConsecutive(fetched);
       final briefStops = extractBriefStops(points, minDwellSeconds: 20);
+      final briefClusters = clusterBriefStops(briefStops, radiusMeters: 45);
       if (!mounted) return;
       setState(() {
         _points = points;
         _briefStops = briefStops;
-        _selectedBriefStop = null;
+        _briefClusters = briefClusters;
+        _selectedCluster = null;
+        _selectedClusterStopIndex = 0;
         _loading = false;
         _displayedBearing = _segmentBearing(0);
       });
@@ -485,27 +490,30 @@ class _TripReplayScreenState extends State<TripReplayScreen>
             ),
             MarkerLayer(
               markers: <Marker>[
-                for (final bs in _briefStops)
+                for (final cluster in _briefClusters)
                   Marker(
-                    point: bs.point,
-                    width: 66,
-                    height: 32,
+                    point: cluster.point,
+                    width: cluster.count > 1 ? 54 : 64,
+                    height: 30,
+                    rotate: true,
                     child: GestureDetector(
                       onTap: () {
                         _animController.stop();
+                        final firstStop = cluster.stops.first;
                         setState(() {
                           _playing = false;
-                          _selectedBriefStop = bs;
-                          _currentIndex = bs.pointIndex.clamp(0, _points.length - 1);
+                          _selectedCluster = cluster;
+                          _selectedClusterStopIndex = 0;
+                          _currentIndex = firstStop.pointIndex.clamp(0, _points.length - 1);
                         });
                         try {
-                          _mapController.move(bs.point, math.max(_mapController.camera.zoom, 15.0));
+                          _mapController.move(cluster.point, math.max(_mapController.camera.zoom, 15.0));
                         } catch (_) {}
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                         decoration: BoxDecoration(
-                          color: _selectedBriefStop == bs
+                          color: _selectedCluster == cluster
                               ? const Color(0xFFB45309)
                               : const Color(0xFFF59E0B),
                           borderRadius: BorderRadius.circular(14),
@@ -521,7 +529,9 @@ class _TripReplayScreenState extends State<TripReplayScreen>
                             const Icon(Icons.pause, size: 11, color: Colors.white),
                             const SizedBox(width: 2),
                             Text(
-                              bs.dwellLabel,
+                              cluster.count > 1
+                                  ? '×${cluster.count}'
+                                  : cluster.primary.dwellLabel,
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 10,
@@ -535,10 +545,12 @@ class _TripReplayScreenState extends State<TripReplayScreen>
                   ),
                 Marker(
                   point: polyline.first,
+                  rotate: true,
                   child: const Icon(Icons.flag, color: Colors.green, size: 28),
                 ),
                 Marker(
                   point: polyline.last,
+                  rotate: true,
                   child: const Icon(Icons.location_on, color: Colors.red, size: 28),
                 ),
                 Marker(
@@ -578,67 +590,104 @@ class _TripReplayScreenState extends State<TripReplayScreen>
               ),
             ),
           ),
-        if (_selectedBriefStop != null)
-          Positioned(
-            left: 12,
-            right: 12,
-            bottom: 12,
-            child: Material(
-              color: Theme.of(context).cardColor,
-              borderRadius: BorderRadius.circular(16),
-              elevation: 6,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-                child: Row(
-                  children: <Widget>[
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFEF3C7),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(
-                        Icons.pause_circle_filled,
-                        size: 20,
-                        color: Color(0xFFD97706),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text(
-                            'Stopped ${_selectedBriefStop!.dwellLabel} · ${_selectedBriefStop!.timeRangeLabel}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13,
-                            ),
+        if (_selectedCluster != null)
+          Builder(
+            builder: (context) {
+              final cluster = _selectedCluster!;
+              final idx = _selectedClusterStopIndex.clamp(0, cluster.stops.length - 1);
+              final stop = cluster.stops[idx];
+              return Positioned(
+                left: 12,
+                right: 12,
+                bottom: 12,
+                child: Material(
+                  color: Theme.of(context).cardColor,
+                  borderRadius: BorderRadius.circular(16),
+                  elevation: 6,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                    child: Row(
+                      children: <Widget>[
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                          const SizedBox(height: 2),
-                          LiveAddressText(
-                            latitude: _selectedBriefStop!.latitude,
-                            longitude: _selectedBriefStop!.longitude,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: Colors.grey.shade700,
-                              fontWeight: FontWeight.w600,
-                            ),
-                            maxLines: 2,
+                          child: const Icon(
+                            Icons.pause_circle_filled,
+                            size: 20,
+                            color: Color(0xFFD97706),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                'Stopped ${stop.dwellLabel} · ${stop.timeRangeLabel}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              LiveAddressText(
+                                key: ValueKey('${stop.latitude.toStringAsFixed(4)},${stop.longitude.toStringAsFixed(4)}'),
+                                latitude: stop.latitude,
+                                longitude: stop.longitude,
+                                placeholderText: 'Looking up location...',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: Colors.grey.shade700,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                maxLines: 2,
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (cluster.count > 1) ...<Widget>[
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.chevron_left, size: 20),
+                            onPressed: () {
+                              final nextIdx = (idx - 1 + cluster.stops.length) % cluster.stops.length;
+                              setState(() {
+                                _selectedClusterStopIndex = nextIdx;
+                                _currentIndex = cluster.stops[nextIdx].pointIndex.clamp(0, _points.length - 1);
+                              });
+                            },
+                          ),
+                          Text(
+                            '${idx + 1}/${cluster.count}',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.chevron_right, size: 20),
+                            onPressed: () {
+                              final nextIdx = (idx + 1) % cluster.stops.length;
+                              setState(() {
+                                _selectedClusterStopIndex = nextIdx;
+                                _currentIndex = cluster.stops[nextIdx].pointIndex.clamp(0, _points.length - 1);
+                              });
+                            },
                           ),
                         ],
-                      ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () => setState(() => _selectedCluster = null),
+                        ),
+                      ],
                     ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.close, size: 18),
-                      onPressed: () => setState(() => _selectedBriefStop = null),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         Positioned(
           top: 12,

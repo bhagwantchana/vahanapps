@@ -694,11 +694,14 @@ class _VehicleDetailsCard extends StatelessWidget {
                     value: '${vehicle.speed.toStringAsFixed(0)} km/h',
                   ),
                   _MiniStat(
-                    icon: LucideIcons.milestone,
-                    label: 'Odometer',
-                    value: vehicle.currentOdometer > 0
-                        ? '${vehicle.currentOdometer.toStringAsFixed(0)} km'
-                        : '—',
+                    icon: LucideIcons.navigation,
+                    label: 'Today KM',
+                    value: '${vehicle.todayKm.toStringAsFixed(1)} km',
+                  ),
+                  _MiniStat(
+                    icon: LucideIcons.history,
+                    label: 'Last Speed',
+                    value: '${vehicle.lastSpeed.round()} km/h',
                   ),
                   _MiniStat(
                     icon: LucideIcons.clock,
@@ -710,6 +713,13 @@ class _VehicleDetailsCard extends StatelessWidget {
               const SizedBox(height: 8),
               Row(
                 children: <Widget>[
+                  _MiniStat(
+                    icon: LucideIcons.milestone,
+                    label: 'Odometer',
+                    value: vehicle.currentOdometer > 0
+                        ? '${vehicle.currentOdometer.toStringAsFixed(0)} km'
+                        : '—',
+                  ),
                   _MiniStat(
                     icon: LucideIcons.satellite,
                     label: 'GPS',
@@ -908,43 +918,49 @@ class _MiniStat extends StatelessWidget {
     final onSurface = Theme.of(context).colorScheme.onSurface;
     return Expanded(
       child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 3),
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+        margin: const EdgeInsets.symmetric(horizontal: 2.5),
+        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 5),
         decoration: BoxDecoration(
           color: onSurface.withValues(alpha: 0.045),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(11),
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Icon(icon, size: 14, color: AppTheme.primaryBlue),
-            const SizedBox(width: 5),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                      color: onSurface,
+            Row(
+              children: <Widget>[
+                Icon(icon, size: 11.5, color: AppTheme.primaryBlue),
+                const SizedBox(width: 3),
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade500,
+                      ),
                     ),
                   ),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey.shade500,
-                    ),
-                  ),
-                ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 3),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                value,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: onSurface,
+                ),
               ),
             ),
           ],

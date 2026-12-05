@@ -574,11 +574,11 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
           Row(
             children: [
               Expanded(child: _buildMetricTile(LucideIcons.gauge, '${vehicle.speed.round()}', 'km/h', strings.t('speed_label'), Colors.blue)),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(child: _buildMetricTile(LucideIcons.navigation, vehicle.todayKm.toStringAsFixed(1), 'km', strings.t('today_km_label'), AppTheme.primaryBlue)),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(child: _buildMetricTile(LucideIcons.history, '${vehicle.lastSpeed.round()}', 'km/h', strings.t('last_speed_label'), Colors.teal)),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(child: _buildMetricTile(LucideIcons.power, vehicle.engineOn ? strings.t('on') : strings.t('off'), '', strings.t('engine'), vehicle.engineOn ? Colors.green : Colors.red)),
             ],
           ),
@@ -743,8 +743,8 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
         : const Color(0xFFF1F4F8);
     final valColor = isDark ? Colors.white : const Color(0xFF1A1A1A);
     return Container(
-      height: 55,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
       decoration: BoxDecoration(color: tileBg, borderRadius: BorderRadius.circular(12)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -752,53 +752,56 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
         children: [
           Row(
             children: [
-              Icon(icon, size: 16, color: color),
+              Icon(icon, size: 12, color: color),
               const SizedBox(width: 4),
               Expanded(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Text(
-                        val,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 15,
-                          color: valColor,
-                        ),
-                      ),
-                      if (unit.isNotEmpty) ...[
-                        const SizedBox(width: 2),
-                        Text(
-                          unit,
-                          style: const TextStyle(
-                            fontSize: 8,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.grey,
-                          ),
-                        ),
-                      ],
-                    ],
+                  child: Text(
+                    label.toUpperCase(),
+                    style: TextStyle(
+                      fontSize: 8,
+                      color: Colors.grey.shade500,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.2,
+                    ),
+                    maxLines: 1,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 2),
-          Text(
-            label.toUpperCase(),
-            style: TextStyle(
-              fontSize: 7,
-              color: Colors.grey.shade500,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.2,
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(
+                  val,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 15,
+                    color: valColor,
+                  ),
+                ),
+                if (unit.isNotEmpty) ...[
+                  const SizedBox(width: 2),
+                  Text(
+                    unit,
+                    style: const TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.grey,
+                    ),
+                  ),
+                ],
+              ],
             ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
           ),
         ],
       ),
