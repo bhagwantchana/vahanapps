@@ -442,6 +442,12 @@ class VehicleRecord {
 
   bool get engineOn => acc > 0;
 
+  /// Live diagnostic flags for proactive hardware health visibility.
+  bool get isWeakGps => !isLiveStale && hasLiveLocation && satellites > 0 && satellites < 3;
+  bool get isWeakSignal => !isLiveStale && gsmSignal <= 1;
+  bool get isLowPower => !isLiveStale && battery > 0 && battery < 20;
+  bool get hasDiagnosticWarning => isWeakGps || isWeakSignal || isLowPower;
+
   /// True if the last fix is older than 2 hours [staleOfflineMs], meaning the
   /// device has gone completely silent / offline.
   bool get isLiveStale {

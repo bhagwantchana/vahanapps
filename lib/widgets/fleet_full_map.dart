@@ -289,6 +289,7 @@ class _CountChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
     final theme = Theme.of(context);
     // Selected = soft status-tinted pill; unselected = clean white pill. A
     // coloured status dot + bold count keep it readable and light.
@@ -370,6 +371,7 @@ class _FleetSummaryBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
     final theme = Theme.of(context);
     final onSurface = theme.colorScheme.onSurface;
     return Material(
@@ -457,6 +459,7 @@ class _RoundButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
     final theme = Theme.of(context);
     return Material(
       color: theme.cardTheme.color ?? theme.cardColor,
@@ -551,6 +554,7 @@ class _VehicleDetailsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
     final theme = Theme.of(context);
     final onSurface = theme.colorScheme.onSurface;
     final reg = vehicle.registrationNumber.trim();
@@ -695,7 +699,7 @@ class _VehicleDetailsCard extends StatelessWidget {
                   ),
                   Expanded(
                     child: Text(
-                      'Today KM: ${vehicle.todayKm.toStringAsFixed(1)} km',
+                      '${strings.t('today_km_label')}: ${vehicle.todayKm.toStringAsFixed(1)} km',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -717,7 +721,7 @@ class _VehicleDetailsCard extends StatelessWidget {
                   ),
                   Expanded(
                     child: Text(
-                      'Updated: ${vehicle.lastUpdateDateTimeLabel.isNotEmpty ? '${vehicle.lastUpdateDateTimeLabel} ($_lastUpdate)' : _lastUpdate}',
+                      '${strings.t('updated_label_short')}: ${vehicle.lastUpdateDateTimeLabel.isNotEmpty ? '${vehicle.lastUpdateDateTimeLabel} ($_lastUpdate)' : _lastUpdate}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -729,25 +733,40 @@ class _VehicleDetailsCard extends StatelessWidget {
                   ),
                 ],
               ),
+              if (vehicle.hasDiagnosticWarning) ...<Widget>[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: <Widget>[
+                    if (vehicle.isWeakGps)
+                      _DiagBadge(label: strings.t('weak_gps'), color: Colors.orange),
+                    if (vehicle.isWeakSignal)
+                      _DiagBadge(label: strings.t('weak_signal'), color: Colors.deepOrange),
+                    if (vehicle.isLowPower)
+                      _DiagBadge(label: strings.t('low_battery'), color: Colors.red),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               Row(
                 children: <Widget>[
                   _MiniStat(
                     icon: LucideIcons.history,
-                    label: 'Last Speed',
+                    label: strings.t('last_speed_label'),
                     value: '${vehicle.lastSpeed.round()} km/h',
                   ),
                   _MiniStat(
                     icon: LucideIcons.milestone,
-                    label: 'Odometer',
+                    label: strings.t('odometer_label'),
                     value: vehicle.currentOdometer > 0
                         ? '${vehicle.currentOdometer.toStringAsFixed(0)} km'
                         : '—',
                   ),
                   _MiniStat(
                     icon: LucideIcons.power,
-                    label: 'Engine',
-                    value: vehicle.engineOn ? 'ON' : 'OFF',
+                    label: strings.t('engine'),
+                    value: vehicle.engineOn ? strings.t('on') : strings.t('off'),
                   ),
                 ],
               ),
@@ -756,18 +775,18 @@ class _VehicleDetailsCard extends StatelessWidget {
                 children: <Widget>[
                   _MiniStat(
                     icon: LucideIcons.satellite,
-                    label: 'GPS',
+                    label: strings.t('gps_label'),
                     value:
                         vehicle.satellites > 0 ? '${vehicle.satellites}' : '—',
                   ),
                   _MiniStat(
                     icon: LucideIcons.signal,
-                    label: 'Network',
+                    label: strings.t('network_label'),
                     value: '${vehicle.gsmSignal}/4',
                   ),
                   _MiniStat(
                     icon: LucideIcons.batteryCharging,
-                    label: 'Power',
+                    label: strings.t('power_label'),
                     value: vehicle.battery > 0 ? '${vehicle.battery}%' : '—',
                   ),
                 ],
@@ -998,6 +1017,32 @@ class _MiniStat extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DiagBadge extends StatelessWidget {
+  const _DiagBadge({required this.label, required this.color});
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.45), width: 0.8),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          color: color,
         ),
       ),
     );

@@ -135,6 +135,20 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
         title: const AppLogo(),
         actions: <Widget>[
+          if (_reportData != null && !_reportData!.isEmpty)
+            IconButton(
+              tooltip: AppStrings.of(context).t('share_report_summary'),
+              icon: Icon(LucideIcons.share2, color: Theme.of(context).colorScheme.onSurface, size: 19),
+              onPressed: () {
+                final r = _reportData!;
+                final lines = <String>[
+                  'VahanConnect Report ($_reportKey)',
+                  if (r.fromDate.isNotEmpty) 'Period: ${r.fromDate} - ${r.toDate}',
+                  for (final c in r.summaryCards) '${c.label}: ${c.value}',
+                ];
+                Share.share(lines.join('\n'));
+              },
+            ),
           IconButton(
             icon: _isExporting
                 ? const SizedBox(

@@ -49,6 +49,7 @@ class _TripReplayScreenState extends State<TripReplayScreen>
   List<BriefStopCluster> _briefClusters = const <BriefStopCluster>[];
   BriefStopCluster? _selectedCluster;
   int _selectedClusterStopIndex = 0;
+  int _minStopFilterSec = 20;
   bool _loading = false;
   String _error = '';
 
@@ -570,23 +571,57 @@ class _TripReplayScreenState extends State<TripReplayScreen>
           Positioned(
             top: 12,
             left: 12,
-            child: Material(
-              color: Theme.of(context).cardColor.withValues(alpha: 0.94),
-              borderRadius: BorderRadius.circular(18),
-              elevation: 3,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                child: Text(
-                  AppStrings.of(context).tf(
-                    'stop_pins_count',
-                    {'n': '${_briefStops.length}'},
+            right: 64,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: <Widget>[
+                  Material(
+                    color: Theme.of(context).cardColor.withValues(alpha: 0.94),
+                    borderRadius: BorderRadius.circular(18),
+                    elevation: 3,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Text(
+                        AppStrings.of(context).tf(
+                          'stop_pins_count',
+                          {'n': '${_briefStops.where((b) => b.dwellSeconds >= _minStopFilterSec).length}'},
+                        ),
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFFB45309),
+                        ),
+                      ),
+                    ),
                   ),
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFFB45309),
+                  const SizedBox(width: 6),
+                  _StopFilterChip(
+                    label: AppStrings.of(context).t('all_stops'),
+                    selected: _minStopFilterSec == 20,
+                    onTap: () {
+                      final filtered = _briefStops.where((b) => b.dwellSeconds >= 20).toList();
+                      setState(() {
+                        _minStopFilterSec = 20;
+                        _briefClusters = clusterBriefStops(filtered, radiusMeters: 45);
+                        _selectedCluster = null;
+                      });
+                    },
                   ),
-                ),
+                  const SizedBox(width: 5),
+                  _StopFilterChip(
+                    label: AppStrings.of(context).t('long_stops_2m'),
+                    selected: _minStopFilterSec == 120,
+                    onTap: () {
+                      final filtered = _briefStops.where((b) => b.dwellSeconds >= 120).toList();
+                      setState(() {
+                        _minStopFilterSec = 120;
+                        _briefClusters = clusterBriefStops(filtered, radiusMeters: 45);
+                        _selectedCluster = null;
+                      });
+                    },
+                  ),
+                ],
               ),
             ),
           ),
@@ -627,7 +662,7 @@ class _TripReplayScreenState extends State<TripReplayScreen>
                             mainAxisSize: MainAxisSize.min,
                             children: <Widget>[
                               Text(
-                                'Stopped ${stop.dwellLabel} · ${stop.timeRangeLabel}',
+                                '${AppStrings.of(context).t('stopped_dur_prefix')} ${stop.dwellLabel} · ${stop.timeRangeLabel}',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w800,
                                   fontSize: 13,
@@ -967,6 +1002,44 @@ class _VehiclePicker extends StatelessWidget {
           },
         );
       },
+    );
+  }
+}
+
+class _StopFilterChip extends StatelessWidget {
+  const _StopFilterChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected
+          ? const Color(0xFFF59E0B)
+          : Theme.of(context).cardColor.withValues(alpha: 0.94),
+      borderRadius: BorderRadius.circular(18),
+      elevation: 3,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: selected ? Colors.white : const Color(0xFFB45309),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

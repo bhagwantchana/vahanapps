@@ -1645,6 +1645,76 @@ class AppStrings {
       'hi': 'रूट पर {n} स्टॉप पिन',
       'pa': 'ਰੂਟ ਤੇ {n} ਸਟਾਪ ਪਿੰਨ',
     },
+    'odometer_label': <String, String>{
+      'en': 'Odometer',
+      'hi': 'ओडोमीटर',
+      'pa': 'ਓਡੋਮੀਟਰ',
+    },
+    'updated_label_short': <String, String>{
+      'en': 'Updated',
+      'hi': 'अपडेट',
+      'pa': 'ਅਪਡੇਟ',
+    },
+    'gps_label': <String, String>{
+      'en': 'GPS',
+      'hi': 'GPS',
+      'pa': 'GPS',
+    },
+    'network_label': <String, String>{
+      'en': 'Network',
+      'hi': 'नेटवर्क',
+      'pa': 'ਨੈੱਟਵਰਕ',
+    },
+    'power_label': <String, String>{
+      'en': 'Power',
+      'hi': 'बैटरी',
+      'pa': 'ਬੈਟਰੀ',
+    },
+    'weak_gps': <String, String>{
+      'en': 'Weak GPS',
+      'hi': 'कमजोर GPS',
+      'pa': 'ਕਮਜ਼ੋਰ GPS',
+    },
+    'weak_signal': <String, String>{
+      'en': 'Weak SIM',
+      'hi': 'कमजोर नेटवर्क',
+      'pa': 'ਕਮਜ਼ੋਰ ਸਿਗਨਲ',
+    },
+    'low_battery': <String, String>{
+      'en': 'Low Power',
+      'hi': 'कम बैटरी',
+      'pa': 'ਬੈਟਰੀ ਘੱਟ',
+    },
+    'all_stops': <String, String>{
+      'en': 'All (20s+)',
+      'hi': 'सभी (20s+)',
+      'pa': 'ਸਾਰੇ (20s+)',
+    },
+    'long_stops_2m': <String, String>{
+      'en': 'Stops >= 2m',
+      'hi': 'स्टॉप >= 2m',
+      'pa': 'ਸਟਾਪ >= 2m',
+    },
+    'home_pin_halt_title': <String, String>{
+      'en': 'Bus stopped near your Home Pin',
+      'hi': 'बस आपके होम पिन के पास रुकी थी',
+      'pa': 'ਬੱਸ ਤੁਹਾਡੇ ਹੋਮ ਪਿੰਨ ਕੋਲ ਰੁਕੀ ਸੀ',
+    },
+    'home_pin_halt_sub': <String, String>{
+      'en': 'Halted for {dur} at {time}',
+      'hi': '{time} पर {dur} रुकी',
+      'pa': '{time} ਵਜੇ {dur} ਰੁਕੀ',
+    },
+    'share_report_summary': <String, String>{
+      'en': 'Share Summary',
+      'hi': 'रिपोर्ट शेयर करें',
+      'pa': 'ਰਿਪੋਰਟ ਸ਼ੇਅਰ ਕਰੋ',
+    },
+    'stopped_dur_prefix': <String, String>{
+      'en': 'Stopped',
+      'hi': 'रुकी',
+      'pa': 'ਰੁਕੀ',
+    },
   };
 
   String t(String key) {

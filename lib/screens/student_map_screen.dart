@@ -20,6 +20,7 @@ import 'package:fleet_monitor/widgets/today_journey_drawer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -71,6 +72,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   bool _showPinPrompt = false;
   int _pinDismissCount = 0;
   bool _pinningCurrentLoc = false;
+  bool _dismissedHaltProof = false;
 
   @override
   void initState() {
@@ -289,6 +291,29 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
         _refreshDelayAndSkips();
       },
     );
+  }
+
+  TimelineEvent? _latestHomePinHalt(RouteStop? chosenStop) {
+    if (chosenStop == null || _timeline.isEmpty) return null;
+    const dist = Distance();
+    for (var i = _timeline.length - 1; i >= 0; i--) {
+      final ev = _timeline[i];
+      if (ev.type != 'brief_stop' && ev.type != 'stop') continue;
+      final nearCoords = ev.latitude != null &&
+          ev.longitude != null &&
+          dist.as(
+                LengthUnit.Meter,
+                LatLng(chosenStop.latitude, chosenStop.longitude),
+                LatLng(ev.latitude!, ev.longitude!),
+              ) <=
+              220;
+      final sameName = ev.stopName.isNotEmpty &&
+          ev.stopName.toLowerCase() == chosenStop.name.toLowerCase();
+      if (nearCoords || sameName) {
+        return ev;
+      }
+    }
+    return null;
   }
 
   Future<void> _refreshDelayAndSkips() async {
@@ -794,6 +819,80 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                     ),
                   ),
                 ),
+              ),
+            // Auto pickup/drop proof card when the bus halted near parent's Home Pin.
+            if (_vehicle != null && !_showPinPrompt && !_dismissedHaltProof)
+              Builder(
+                builder: (context) {
+                  final halt = _latestHomePinHalt(chosenStop);
+                  if (halt == null) return const SizedBox.shrink();
+                  final durSec = halt.dwellSeconds ?? 0;
+                  final durTxt = durSec >= 60
+                      ? '${durSec ~/ 60}m ${durSec % 60}s'
+                      : (durSec > 0 ? '${durSec}s' : 'briefly');
+                  final strings = AppStrings.of(context);
+                  return Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: 72,
+                    child: Material(
+                      color: const Color(0xFFECFDF5),
+                      borderRadius: BorderRadius.circular(16),
+                      elevation: 4,
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: AppTheme.primaryGreen.withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            const Icon(
+                              Icons.check_circle_rounded,
+                              color: AppTheme.primaryGreen,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Text(
+                                    strings.t('home_pin_halt_title'),
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF065F46),
+                                    ),
+                                  ),
+                                  Text(
+                                    strings.tf('home_pin_halt_sub', {
+                                      'dur': durTxt,
+                                      'time': halt.time,
+                                    }),
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF047857),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.close, size: 17, color: Color(0xFF047857)),
+                              onPressed: () => setState(() => _dismissedHaltProof = true),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
             // Gentle, snoozeable Home Pin onboarding prompt for unpinned parents.
             if (_vehicle != null && _showPinPrompt)
