@@ -573,13 +573,39 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
           const SizedBox(height: 16),
           Row(
             children: [
-              Expanded(child: _buildMetricTile(LucideIcons.gauge, '${vehicle.speed.round()}', 'km/h', strings.t('speed_label'), Colors.blue)),
-              const SizedBox(width: 6),
-              Expanded(child: _buildMetricTile(LucideIcons.navigation, vehicle.todayKm.toStringAsFixed(1), 'km', strings.t('today_km_label'), AppTheme.primaryBlue)),
-              const SizedBox(width: 6),
-              Expanded(child: _buildMetricTile(LucideIcons.history, '${vehicle.lastSpeed.round()}', 'km/h', strings.t('last_speed_label'), Colors.teal)),
-              const SizedBox(width: 6),
-              Expanded(child: _buildMetricTile(LucideIcons.power, vehicle.engineOn ? strings.t('on') : strings.t('off'), '', strings.t('engine'), vehicle.engineOn ? Colors.green : Colors.red)),
+              Expanded(
+                child: _buildMetricTile(
+                  vehicle.speed > 2 ? LucideIcons.gauge : LucideIcons.history,
+                  vehicle.speed > 2
+                      ? '${vehicle.speed.round()}'
+                      : '${vehicle.lastSpeed.round()}',
+                  'km/h',
+                  vehicle.speed > 2
+                      ? strings.t('speed_label')
+                      : strings.t('last_speed_label'),
+                  vehicle.speed > 2 ? Colors.blue : Colors.teal,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildMetricTile(
+                  LucideIcons.activity,
+                  vehicle.currentOdometer.toStringAsFixed(0),
+                  'km',
+                  'ODOMETER',
+                  Colors.purple,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildMetricTile(
+                  LucideIcons.power,
+                  vehicle.engineOn ? strings.t('on') : strings.t('off'),
+                  '',
+                  strings.t('engine'),
+                  vehicle.engineOn ? Colors.green : Colors.red,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 16),
@@ -651,15 +677,34 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
                         );
                       },
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 5),
                     Row(
                       children: [
-                        Icon(LucideIcons.clock, size: 12, color: Colors.grey),
+                        const Icon(LucideIcons.navigation, size: 12, color: AppTheme.primaryBlue),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            '${strings.t('updated_label')} ${_formatUpdatedAtShort(vehicle, strings)}',
-                            style: TextStyle(fontSize: 10, color: Colors.grey.shade500, fontWeight: FontWeight.w500),
+                            '${strings.t('today_km_label')}: ${vehicle.todayKm.toStringAsFixed(1)} km',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: AppTheme.primaryBlue,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        const Icon(LucideIcons.clock, size: 12, color: Colors.grey),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '${strings.t('updated_label')}: ${_formatUpdatedAtShort(vehicle, strings)}',
+                            style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600, fontWeight: FontWeight.w600),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -848,13 +893,7 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
     final hourStr = hour12.toString().padLeft(2, '0');
     final minuteStr = parsed.minute.toString().padLeft(2, '0');
     final ampm = parsed.hour >= 12 ? 'PM' : 'AM';
-    final timeFormatted = '$day $monthStr, $hourStr:$minuteStr $ampm';
-
-    final diff = DateTime.now().difference(parsed);
-    if (diff.isNegative || diff.inMinutes < 1) return '${strings.t('now')} ($timeFormatted)';
-    if (diff.inMinutes < 60) return '${diff.inMinutes} ${strings.t('min_ago')} ($timeFormatted)';
-    if (diff.inHours < 24) return '${diff.inHours} ${strings.t('hr_ago')} ($timeFormatted)';
-    return '${diff.inDays} ${strings.t('days_ago')} ($timeFormatted)';
+    return '$day $monthStr, $hourStr:$minuteStr $ampm';
   }
 
   // Maps the engine-derived English status label coming out of VehicleRecord

@@ -685,34 +685,58 @@ class _VehicleDetailsCard extends StatelessWidget {
                   ),
                 ],
               ),
+              const SizedBox(height: 6),
+              Row(
+                children: <Widget>[
+                  const Padding(
+                    padding: EdgeInsets.only(right: 7),
+                    child: Icon(LucideIcons.navigation,
+                        size: 13.5, color: AppTheme.primaryBlue),
+                  ),
+                  Expanded(
+                    child: Text(
+                      'Today KM: ${vehicle.todayKm.toStringAsFixed(1)} km',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.primaryBlue,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.only(right: 7),
+                    child: Icon(LucideIcons.clock,
+                        size: 13.5, color: Colors.grey.shade500),
+                  ),
+                  Expanded(
+                    child: Text(
+                      'Updated: ${vehicle.lastUpdateDateTimeLabel.isNotEmpty ? '${vehicle.lastUpdateDateTimeLabel} ($_lastUpdate)' : _lastUpdate}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: onSurface.withValues(alpha: 0.72),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: 12),
               Row(
                 children: <Widget>[
-                  _MiniStat(
-                    icon: LucideIcons.gauge,
-                    label: 'Speed',
-                    value: '${vehicle.speed.toStringAsFixed(0)} km/h',
-                  ),
-                  _MiniStat(
-                    icon: LucideIcons.navigation,
-                    label: 'Today KM',
-                    value: '${vehicle.todayKm.toStringAsFixed(1)} km',
-                  ),
                   _MiniStat(
                     icon: LucideIcons.history,
                     label: 'Last Speed',
                     value: '${vehicle.lastSpeed.round()} km/h',
                   ),
-                  _MiniStat(
-                    icon: LucideIcons.clock,
-                    label: 'Updated',
-                    value: _lastUpdate,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: <Widget>[
                   _MiniStat(
                     icon: LucideIcons.milestone,
                     label: 'Odometer',
@@ -720,6 +744,16 @@ class _VehicleDetailsCard extends StatelessWidget {
                         ? '${vehicle.currentOdometer.toStringAsFixed(0)} km'
                         : '—',
                   ),
+                  _MiniStat(
+                    icon: LucideIcons.power,
+                    label: 'Engine',
+                    value: vehicle.engineOn ? 'ON' : 'OFF',
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
                   _MiniStat(
                     icon: LucideIcons.satellite,
                     label: 'GPS',
