@@ -289,7 +289,6 @@ class _CountChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
     final theme = Theme.of(context);
     // Selected = soft status-tinted pill; unselected = clean white pill. A
     // coloured status dot + bold count keep it readable and light.
@@ -371,7 +370,6 @@ class _FleetSummaryBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
     final theme = Theme.of(context);
     final onSurface = theme.colorScheme.onSurface;
     return Material(
@@ -459,7 +457,6 @@ class _RoundButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
     final theme = Theme.of(context);
     return Material(
       color: theme.cardTheme.color ?? theme.cardColor,
