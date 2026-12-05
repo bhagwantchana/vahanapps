@@ -1290,6 +1290,361 @@ class AppStrings {
       'hi': 'साफ़ हफ्ता — कोई घटना नहीं',
       'pa': 'ਸਾਫ਼ ਹਫ਼ਤਾ — ਕੋਈ ਘਟਨਾ ਨਹੀਂ',
     },
+    'morning_pickup': <String, String>{
+      'en': 'Morning Pickup',
+      'hi': 'सुबह पिकअप',
+      'pa': 'ਸਵੇਰ ਪਿਕਅੱਪ',
+    },
+    'afternoon_drop': <String, String>{
+      'en': 'Afternoon Drop',
+      'hi': 'दोपहर ड्रॉप',
+      'pa': 'ਦੁਪਹਿਰ ਡ੍ਰੌਪ',
+    },
+    'bus_at_your_stop': <String, String>{
+      'en': 'At your stop',
+      'hi': 'आपके स्टॉप पर',
+      'pa': 'ਤੁਹਾਡੇ ਸਟਾਪ ਤੇ',
+    },
+    'next_stop_yours': <String, String>{
+      'en': 'Next stop is yours',
+      'hi': 'अगला स्टॉप आपका है',
+      'pa': 'ਅਗਲਾ ਸਟਾਪ ਤੁਹਾਡਾ ਹੈ',
+    },
+    'stops_away_n': <String, String>{
+      'en': '{n} stops away',
+      'hi': '{n} स्टॉप दूर',
+      'pa': '{n} ਸਟਾਪ ਦੂਰ',
+    },
+    'bus_passed_stop': <String, String>{
+      'en': 'Passed your stop',
+      'hi': 'स्टॉप से आगे निकली',
+      'pa': 'ਤੁਹਾਡਾ ਸਟਾਪ ਲੰਘ ਗਈ',
+    },
+    'distance_away': <String, String>{
+      'en': '{dist} away',
+      'hi': '{dist} दूर',
+      'pa': '{dist} ਦੂਰ',
+    },
+    'at_stop_name': <String, String>{
+      'en': 'At: {name}',
+      'hi': 'स्टॉप पर: {name}',
+      'pa': 'ਸਟਾਪ ਤੇ: {name}',
+    },
+    'near_stop_name': <String, String>{
+      'en': 'Near: {name}',
+      'hi': 'नज़दीक: {name}',
+      'pa': 'ਨੇੜੇ: {name}',
+    },
+    'choose_your_stop': <String, String>{
+      'en': 'Choose your stop',
+      'hi': 'अपना स्टॉप चुनें',
+      'pa': 'ਆਪਣਾ ਸਟਾਪ ਚੁਣੋ',
+    },
+    'saved_on_this_phone_only': <String, String>{
+      'en': 'Saved on this phone only — every parent picks their own.',
+      'hi': 'सिर्फ़ इसी फ़ोन पर सेव — हर अभिभावक अपना चुन सकता है।',
+      'pa': 'ਸਿਰਫ਼ ਇਸ ਫ਼ੋਨ ਤੇ ਸੇਵ — ਹਰ ਮਾਪੇ ਆਪਣਾ ਚੁਣ ਸਕਦੇ ਹਨ।',
+    },
+    'drop_home_pin': <String, String>{
+      'en': 'Drop My Home Pin',
+      'hi': 'घर का पिन लगाएं',
+      'pa': 'ਘਰ ਦਾ ਪਿੰਨ ਲਗਾਓ',
+    },
+    'drop_home_pin_subtitle': <String, String>{
+      'en': 'Mark your pickup spot on the map privately',
+      'hi': 'मैप पर अपनी पिकअप जगह पिन करें',
+      'pa': 'ਨਕਸ਼ੇ ਤੇ ਆਪਣੀ ਪਿਕਅੱਪ ਥਾਂ ਪਿੰਨ ਕਰੋ',
+    },
+    'private_pin_tag': <String, String>{
+      'en': 'Only this phone',
+      'hi': 'सिर्फ़ यह फ़ोन',
+      'pa': 'ਸਿਰਫ਼ ਇਹ ਫ਼ੋਨ',
+    },
+    'move_pin': <String, String>{
+      'en': 'Move pin',
+      'hi': 'पिन बदलें',
+      'pa': 'ਪਿੰਨ ਬਦਲੋ',
+    },
+    'remove_pin': <String, String>{
+      'en': 'Remove pin',
+      'hi': 'पिन हटाएं',
+      'pa': 'ਪਿੰਨ ਹਟਾਓ',
+    },
+    'notify_bus_near': <String, String>{
+      'en': 'Notify me when the bus is near',
+      'hi': 'बस पास आने पर अलर्ट भेजें',
+      'pa': 'ਬੱਸ ਨੇੜੇ ਆਉਣ ਤੇ ਅਲਰਟ ਭੇਜੋ',
+    },
+    'only_this_phone_alert': <String, String>{
+      'en': 'Only this phone gets the alert',
+      'hi': 'अलर्ट सिर्फ़ इसी फ़ोन पर आएगा',
+      'pa': 'ਅਲਰਟ ਸਿਰਫ਼ ਇਸ ਫ਼ੋਨ ਤੇ ਆਵੇਗਾ',
+    },
+    'alert_distance_label': <String, String>{
+      'en': 'Alert distance',
+      'hi': 'अलर्ट दूरी',
+      'pa': 'ਅਲਰਟ ਦੂਰੀ',
+    },
+    'lead_default_600m': <String, String>{
+      'en': 'Default (600 m)',
+      'hi': 'डिफ़ॉल्ट (600 m)',
+      'pa': 'ਡਿਫਾਲਟ (600 m)',
+    },
+    'move_map_to_pin': <String, String>{
+      'en': 'Move the map so the green pin sits on your pickup spot',
+      'hi': 'मैप को हिलाकर हरा पिन अपनी जगह पर रखें',
+      'pa': 'ਨਕਸ਼ਾ ਹਿਲਾ ਕੇ ਹਰਾ ਪਿੰਨ ਆਪਣੀ ਥਾਂ ਤੇ ਰੱਖੋ',
+    },
+    'pin_name_label': <String, String>{
+      'en': 'Pin name (e.g. My Home)',
+      'hi': 'पिन का नाम (जैसे मेरा घर)',
+      'pa': 'ਪਿੰਨ ਦਾ ਨਾਮ (ਜਿਵੇਂ ਮੇਰਾ ਘਰ)',
+    },
+    'save_home_pin': <String, String>{
+      'en': 'Save Home Pin',
+      'hi': 'होम पिन सेव करें',
+      'pa': 'ਹੋਮ ਪਿੰਨ ਸੇਵ ਕਰੋ',
+    },
+    'jump_to_bus': <String, String>{
+      'en': 'Center on bus',
+      'hi': 'बस पर केंद्रित करें',
+      'pa': 'ਬੱਸ ਤੇ ਕੇਂਦਰਿਤ ਕਰੋ',
+    },
+    'live_now': <String, String>{
+      'en': 'LIVE',
+      'hi': 'लाइव',
+      'pa': 'ਲਾਈਵ',
+    },
+    'refresh': <String, String>{
+      'en': 'Refresh',
+      'hi': 'रीफ़्रेश',
+      'pa': 'ਰਿਫ੍ਰੈਸ਼',
+    },
+    'journey_trips_n': <String, String>{
+      'en': '{n} trips',
+      'hi': '{n} ट्रिप',
+      'pa': '{n} ਟ੍ਰਿੱਪ',
+    },
+    'journey_stops_n': <String, String>{
+      'en': '{n} stops',
+      'hi': '{n} स्टॉप',
+      'pa': '{n} ਸਟਾਪ',
+    },
+    'no_journey_today': <String, String>{
+      'en': 'No trips recorded yet today.',
+      'hi': 'आज अभी तक कोई ट्रिप दर्ज नहीं हुई।',
+      'pa': 'ਅੱਜ ਹਜੇ ਤੱਕ ਕੋਈ ਟ੍ਰਿੱਪ ਦਰਜ ਨਹੀਂ ਹੋਈ।',
+    },
+    'your_stop_badge': <String, String>{
+      'en': 'Your selected stop',
+      'hi': 'आपका चुना हुआ स्टॉप',
+      'pa': 'ਤੁਹਾਡਾ ਚੁਣਿਆ ਸਟਾਪ',
+    },
+    'skip_stop_today': <String, String>{
+      'en': 'Skip stop today',
+      'hi': 'आज स्टॉप छोड़ें (छुट्टी)',
+      'pa': 'ਅੱਜ ਸਟਾਪ ਛੱਡੋ (ਛੁੱਟੀ)',
+    },
+    'skip_stop_subtitle': <String, String>{
+      'en': 'Let the school/driver know not to wait today',
+      'hi': 'स्कूल/ड्राइवर को बताएं कि आज इंतज़ार न करें',
+      'pa': 'ਸਕੂਲ/ਡਰਾਈਵਰ ਨੂੰ ਦੱਸੋ ਕਿ ਅੱਜ ਉਡੀਕ ਨਾ ਕਰਨ',
+    },
+    'skip_shift_morning': <String, String>{
+      'en': 'Morning',
+      'hi': 'सुबह',
+      'pa': 'ਸਵੇਰ',
+    },
+    'skip_shift_afternoon': <String, String>{
+      'en': 'Afternoon',
+      'hi': 'दोपहर',
+      'pa': 'ਦੁਪਹਿਰ',
+    },
+    'skip_shift_all': <String, String>{
+      'en': 'Full Day',
+      'hi': 'पूरा दिन',
+      'pa': 'ਪੂਰਾ ਦਿਨ',
+    },
+    'skip_note_hint': <String, String>{
+      'en': 'Optional note (e.g. Child on leave)',
+      'hi': 'नोट (वैकल्पिक, जैसे बच्चा छुट्टी पर है)',
+      'pa': 'ਨੋਟ (ਵਿਕਲਪਿਕ, ਜਿਵੇਂ ਬੱਚਾ ਛੁੱਟੀ ਤੇ ਹੈ)',
+    },
+    'skipped_today_badge': <String, String>{
+      'en': 'Skipped today',
+      'hi': 'आज छुट्टी',
+      'pa': 'ਅੱਜ ਛੁੱਟੀ',
+    },
+    'bus_delayed_title': <String, String>{
+      'en': 'Bus delayed by {min} min',
+      'hi': 'बस {min} मिनट देरी से है',
+      'pa': 'ਬੱਸ {min} ਮਿੰਟ ਲੇਟ ਹੈ',
+    },
+    'bus_update_title': <String, String>{
+      'en': 'Bus route notice',
+      'hi': 'बस रूट सूचना',
+      'pa': 'ਬੱਸ ਰੂਟ ਸੂਚਨਾ',
+    },
+    'broadcast_delay': <String, String>{
+      'en': 'Delay Alert',
+      'hi': 'देरी अलर्ट',
+      'pa': 'ਲੇਟ ਅਲਰਟ',
+    },
+    'broadcast_delay_title': <String, String>{
+      'en': 'Send Bus Delay Notice',
+      'hi': 'बस देरी सूचना भेजें',
+      'pa': 'ਬੱਸ ਲੇਟ ਸੂਚਨਾ ਭੇਜੋ',
+    },
+    'delay_reason_hint': <String, String>{
+      'en': 'Reason (e.g. Heavy traffic / Rain)',
+      'hi': 'कारण (जैसे ट्रैफ़िक / बारिश)',
+      'pa': 'ਕਾਰਨ (ਜਿਵੇਂ ਟ੍ਰੈਫਿਕ / ਮੀਂਹ)',
+    },
+    'clear_delay': <String, String>{
+      'en': 'Clear',
+      'hi': 'हटाएं',
+      'pa': 'ਹਟਾਓ',
+    },
+    'skipped_count_n': <String, String>{
+      'en': '{n} skipped today',
+      'hi': '{n} आज छुट्टी',
+      'pa': '{n} ਅੱਜ ਛੁੱਟੀ',
+    },
+    'today_km_label': <String, String>{
+      'en': 'Today KM',
+      'hi': 'आज के किमी',
+      'pa': 'ਅੱਜ ਦੇ ਕਿ.ਮੀ.',
+    },
+    'last_speed_label': <String, String>{
+      'en': 'Last Speed',
+      'hi': 'आखिरी रफ़्तार',
+      'pa': 'ਆਖਰੀ ਸਪੀਡ',
+    },
+    'pin_prompt_title': <String, String>{
+      'en': 'Pin your home for early bus alerts',
+      'hi': 'समय से पहले बस अलर्ट के लिए घर पिन करें',
+      'pa': 'ਬੱਸ ਅਲਰਟ ਸਮੇਂ ਸਿਰ ਪਾਉਣ ਲਈ ਘਰ ਪਿੰਨ ਕਰੋ',
+    },
+    'pin_prompt_body': <String, String>{
+      'en': 'Get notified before the bus reaches your stop.',
+      'hi': 'बस आपके स्टॉप पर आने से पहले नोटिफिकेशन पाएं।',
+      'pa': 'ਬੱਸ ਤੁਹਾਡੇ ਸਟਾਪ ਤੇ ਆਉਣ ਤੋਂ ਪਹਿਲਾਂ ਨੋਟੀਫਿਕੇਸ਼ਨ ਪਾਓ।',
+    },
+    'use_current_location': <String, String>{
+      'en': 'Pin Current Location',
+      'hi': 'मौजूदा लोकेशन पिन करें',
+      'pa': 'ਮੌਜੂਦਾ ਲੋਕੇਸ਼ਨ ਪਿੰਨ ਕਰੋ',
+    },
+    'pick_on_map': <String, String>{
+      'en': 'Pick on Map',
+      'hi': 'मैप पर चुनें',
+      'pa': 'ਮੈਪ ਤੇ ਚੁਣੋ',
+    },
+    'not_now': <String, String>{
+      'en': 'Later',
+      'hi': 'बाद में',
+      'pa': 'ਬਾਅਦ ਵਿੱਚ',
+    },
+    'dont_ask_again': <String, String>{
+      'en': 'Don\'t ask again',
+      'hi': 'दोबारा न पूछें',
+      'pa': 'ਦੁਬਾਰਾ ਨਾ ਪੁੱਛੋ',
+    },
+    'pin_saved_current': <String, String>{
+      'en': 'Home pin saved at your current location',
+      'hi': 'आपकी मौजूदा लोकेशन पर होम पिन सेव हो गया',
+      'pa': 'ਤੁਹਾਡੀ ਮੌਜੂਦਾ ਲੋਕੇਸ਼ਨ ਤੇ ਹੋਮ ਪਿੰਨ ਸੇਵ ਹੋ ਗਿਆ',
+    },
+    'gps_disabled_hint': <String, String>{
+      'en': 'Please turn on phone GPS or pick on map',
+      'hi': 'कृपया फोन का GPS चालू करें या मैप पर चुनें',
+      'pa': 'ਕਿਰਪਾ ਕਰਕੇ ਫੋਨ ਦਾ GPS ਚਾਲੂ ਕਰੋ ਜਾਂ ਮੈਪ ਤੇ ਚੁਣੋ',
+    },
+    'gps_denied_hint': <String, String>{
+      'en': 'Location permission denied — use Pick on Map instead',
+      'hi': 'लोकेशन अनुमति नहीं मिली — मैप पर चुनें',
+      'pa': 'ਲੋਕੇਸ਼ਨ ਇਜਾਜ਼ਤ ਨਹੀਂ ਮਿਲੀ — ਮੈਪ ਤੇ ਚੁਣੋ',
+    },
+    'timeline_tab': <String, String>{
+      'en': 'Timeline',
+      'hi': 'टाइमलाइन',
+      'pa': 'ਟਾਈਮਲਾਈਨ',
+    },
+    'stop_visits_tab': <String, String>{
+      'en': 'Stop Visits',
+      'hi': 'स्टॉप रिपोर्ट',
+      'pa': 'ਸਟਾਪ ਰਿਪੋਰਟ',
+    },
+    'status_stopped_badge': <String, String>{
+      'en': 'Stopped',
+      'hi': 'रुकी थी',
+      'pa': 'ਰੁਕੀ ਸੀ',
+    },
+    'status_passed_badge': <String, String>{
+      'en': 'Passed',
+      'hi': 'सीधी निकली',
+      'pa': 'ਬਿਨਾਂ ਰੁਕੇ ਲੰਘੀ',
+    },
+    'status_skipped_badge': <String, String>{
+      'en': 'Skipped',
+      'hi': 'छुट्टी',
+      'pa': 'ਛੁੱਟੀ',
+    },
+    'status_pending_badge': <String, String>{
+      'en': 'Pending',
+      'hi': 'बाकी',
+      'pa': 'ਬਾਕੀ',
+    },
+    'no_stops_defined': <String, String>{
+      'en': 'No stops or home pin added yet.',
+      'hi': 'अभी कोई स्टॉप या होम पिन नहीं जुड़ा है।',
+      'pa': 'ਹਾਲੇ ਕੋਈ ਸਟਾਪ ਜਾਂ ਹੋਮ ਪਿੰਨ ਨਹੀਂ ਜੁੜਿਆ।',
+    },
+    'at_school_badge': <String, String>{
+      'en': 'At School',
+      'hi': 'स्कूल में',
+      'pa': 'ਸਕੂਲ ਵਿੱਚ',
+    },
+    'afternoon_trip_badge': <String, String>{
+      'en': 'Afternoon Trip Started',
+      'hi': 'दोपहर की ट्रिप शुरू',
+      'pa': 'ਦੁਪਹਿਰ ਦੀ ਟ੍ਰਿਪ ਸ਼ੁਰੂ',
+    },
+    'morning_trip_badge': <String, String>{
+      'en': 'Morning Pickup Live',
+      'hi': 'सुबह की पिकअप लाइव',
+      'pa': 'ਸਵੇਰ ਦੀ ਪਿਕਅੱਪ ਲਾਈਵ',
+    },
+    'share_live_bus': <String, String>{
+      'en': 'Share Bus',
+      'hi': 'बस शेयर करें',
+      'pa': 'ਬੱਸ ਸ਼ੇਅਰ ਕਰੋ',
+    },
+    'voice_stop_alerts_title': <String, String>{
+      'en': 'Spoken Bus Alerts (Punjabi / Hindi / English)',
+      'hi': 'बोलकर बस अलर्ट (हिन्दी / ਪੰਜਾਬੀ / English)',
+      'pa': 'ਬੋਲ ਕੇ ਬੱਸ ਅਲਰਟ (ਪੰਜਾਬੀ / हिन्दी / English)',
+    },
+    'voice_stop_alerts_sub': <String, String>{
+      'en': 'Phone speaks aloud when the bus nears your stop',
+      'hi': 'बस स्टॉप के पास आने पर फोन बोलकर बताएगा',
+      'pa': 'ਬੱਸ ਸਟਾਪ ਨੇੜੇ ਆਉਣ ਤੇ ਫੋਨ ਬੋਲ ਕੇ ਦੱਸੇਗਾ',
+    },
+    'pin_prompt_body_voice': <String, String>{
+      'en': 'Get voice alerts in Punjabi, Hindi or English before the bus reaches home.',
+      'hi': 'घर आने से पहले हिन्दी, ਪੰਜਾਬੀ या English में बोलकर अलर्ट पाएं।',
+      'pa': 'ਘਰ ਪਹੁੰਚਣ ਤੋਂ ਪਹਿਲਾਂ ਪੰਜਾਬੀ, हिन्दी ਜਾਂ English ਵਿੱਚ ਬੋਲ ਕੇ ਅਲਰਟ ਪਾਓ।',
+    },
+    'brief_stop_at': <String, String>{
+      'en': 'Stopped {dur} at {place}',
+      'hi': '{place} पर {dur} रुकी',
+      'pa': '{place} ਤੇ {dur} ਰੁਕੀ',
+    },
+    'stop_pins_count': <String, String>{
+      'en': '{n} stops pinned on route',
+      'hi': 'रूट पर {n} स्टॉप पिन',
+      'pa': 'ਰੂਟ ਤੇ {n} ਸਟਾਪ ਪਿੰਨ',
+    },
   };
 
   String t(String key) {

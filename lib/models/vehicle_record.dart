@@ -36,6 +36,8 @@ class VehicleRecord {
   final double latitude;
   final double longitude;
   final double speed;
+  final double lastSpeed;
+  final double todayKm;
   final double course;
   final int acc;
   final int battery;
@@ -139,6 +141,8 @@ class VehicleRecord {
     this.latitude = 0,
     this.longitude = 0,
     this.speed = 0,
+    this.lastSpeed = 0,
+    this.todayKm = 0,
     this.course = 0,
     this.acc = 0,
     this.battery = 0,
@@ -218,6 +222,10 @@ class VehicleRecord {
       latitude: toDouble(json['latitude']),
       longitude: toDouble(json['longitude']),
       speed: toDouble(json['speed']),
+      lastSpeed: json['last_speed'] != null
+          ? toDouble(json['last_speed'])
+          : toDouble(json['speed']),
+      todayKm: toDouble(json['today_km']),
       course: toDouble(json['course']),
       acc: toInt(json['acc']),
       battery: toInt(json['battery']),
@@ -330,6 +338,8 @@ class VehicleRecord {
     double? latitude,
     double? longitude,
     double? speed,
+    double? lastSpeed,
+    double? todayKm,
     double? course,
     int? acc,
     int? battery,
@@ -359,6 +369,8 @@ class VehicleRecord {
       latitude: latitude ?? this.latitude,
       longitude: longitude ?? this.longitude,
       speed: speed ?? this.speed,
+      lastSpeed: lastSpeed ?? this.lastSpeed,
+      todayKm: todayKm ?? this.todayKm,
       course: course ?? this.course,
       acc: acc ?? this.acc,
       battery: battery ?? this.battery,
@@ -493,6 +505,10 @@ class VehicleRecord {
       latitude: source.latitude,
       longitude: source.longitude,
       speed: source.speed,
+      lastSpeed: source.speed > 2
+          ? source.speed
+          : (source.lastSpeed > 0 ? source.lastSpeed : lastSpeed),
+      todayKm: source.todayKm > 0 ? source.todayKm : todayKm,
       course: source.course,
       acc: source.acc,
       battery: source.battery,

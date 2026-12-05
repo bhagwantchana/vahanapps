@@ -95,6 +95,12 @@ void main() {
       expect(sm.shownFor(1, 'stopped', 16000), 'stopped'); // held 11s
     });
 
+    test('instant flag switches stopped color without waiting 10s', () {
+      final sm = StatusSmoother();
+      expect(sm.shownFor(1, 'moving', 0), 'moving');
+      expect(sm.shownFor(1, 'stopped', 500, instant: true), 'stopped');
+    });
+
     test('vehicles are independent', () {
       final sm = StatusSmoother();
       expect(sm.shownFor(1, 'moving', 0), 'moving');

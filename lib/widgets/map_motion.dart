@@ -399,10 +399,18 @@ class StatusSmoother {
   final Map<int, String> _candidate = <int, String>{};
   final Map<int, int> _candidateSince = <int, int>{};
 
-  String shownFor(int id, String raw, int nowMs, {int holdMs = 10000}) {
+  String shownFor(
+    int id,
+    String raw,
+    int nowMs, {
+    int holdMs = 10000,
+    bool instant = false,
+  }) {
     final shown = _shown[id];
-    if (shown == null) {
+    if (shown == null || instant || holdMs <= 0) {
       _shown[id] = raw;
+      _candidate.remove(id);
+      _candidateSince.remove(id);
       return raw;
     }
     if (raw == shown) {

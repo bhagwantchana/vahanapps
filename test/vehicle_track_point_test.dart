@@ -55,4 +55,22 @@ void main() {
       expect(p.createdAt, '');
     });
   });
+
+  group('extractBriefStops (>= 20s replay stop pins)', () {
+    test('detects a 80s stationary dwell and skips brief 5s traffic pauses', () {
+      final pts = <VehicleTrackPoint>[
+        const VehicleTrackPoint(latitude: 31.180, longitude: 75.680, speed: 35, createdAt: '2026-12-05 08:10:00'),
+        const VehicleTrackPoint(latitude: 31.188, longitude: 75.688, speed: 0, createdAt: '2026-12-05 08:14:00'),
+        const VehicleTrackPoint(latitude: 31.18802, longitude: 75.68802, speed: 0, createdAt: '2026-12-05 08:15:20'),
+        const VehicleTrackPoint(latitude: 31.195, longitude: 75.695, speed: 40, createdAt: '2026-12-05 08:17:00'),
+        const VehicleTrackPoint(latitude: 31.19501, longitude: 75.69501, speed: 0, createdAt: '2026-12-05 08:17:05'),
+        const VehicleTrackPoint(latitude: 31.205, longitude: 75.705, speed: 42, createdAt: '2026-12-05 08:19:00'),
+      ];
+      final pins = extractBriefStops(pts, minDwellSeconds: 20);
+      expect(pins.length, 1);
+      expect(pins.first.dwellSeconds, 80);
+      expect(pins.first.dwellLabel, '1m 20s');
+      expect(pins.first.timeRangeLabel, '08:14 - 08:15');
+    });
+  });
 }

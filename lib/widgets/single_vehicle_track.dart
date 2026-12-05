@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:fleet_monitor/constant/app_theme.dart';
 import 'package:fleet_monitor/constant/preferences.dart';
+import 'package:fleet_monitor/constant/preferences_key.dart';
 import 'package:fleet_monitor/cubits/single_track_cubit/single_track_cubit.dart';
 import 'package:fleet_monitor/cubits/single_track_cubit/single_track_state.dart';
 import 'package:fleet_monitor/cubits/vehicles_cubit/vehicle_cubit.dart';
@@ -25,6 +26,8 @@ import 'package:fleet_monitor/widgets/custom_text.dart';
 import 'package:fleet_monitor/widgets/live_address_text.dart';
 import 'package:fleet_monitor/widgets/google_fleet_map.dart';
 import 'package:fleet_monitor/widgets/native_vehicle_map.dart';
+import 'package:fleet_monitor/widgets/parent_pin_picker.dart';
+import 'package:fleet_monitor/widgets/today_journey_drawer.dart';
 import 'package:fleet_monitor/widgets/map_motion.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:flutter/foundation.dart';
@@ -37,6 +40,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:fleet_monitor/l10n/app_strings.dart';
+export 'package:fleet_monitor/widgets/today_journey_drawer.dart' show vehicleTypeWordKey;
 
 /// Status colour from the one status rule — grey/red/green/orange, matching
 /// the map markers. The badges used to pick their colour from isMoving/isIdle,
@@ -281,6 +285,10 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   // the "bus is near" subscription is keyed server-side by this phone's FCM
   // token. Nothing per-parent ever touches the shared account.
   List<RouteStop> _routeStops = <RouteStop>[];
+  List<StopSkipRecord> _mySkips = <StopSkipRecord>[];
+  Map<int, int> _skipCountByStop = const <int, int>{};
+  BusDelayBanner? _activeDelay;
+  bool _isSubUser = false;
   int _myStopInitFor = 0; // vehicle.id the stop state was loaded for
   // "Today" story card. Loaded once per vehicle, refreshed only on screen
   // re-entry - it describes the past, it does not need to be live.
@@ -289,6 +297,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   String _myStopImei = '';
   int? _myStopId;
   bool _myStopAlert = false;
+  int _myStopLeadMetres = 0;
   StopEta? _stopEta;
   Timer? _etaTimer;
 
@@ -314,19 +323,27 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     _loadDayTimeline(vehicle);
     _myStopImei = vehicle.imei;
     try {
-      final stops = await _trackRepository.fetchRouteStops(vehicle.imei);
+      final subFlag = await LocalStorage.readValue(PreferencesKey.isSubUser);
+      final bundle = await _trackRepository.fetchRouteStopsBundle(vehicle.imei);
       final savedId =
           await LocalStorage.readValue('my_stop_${vehicle.id}');
       final savedAlert =
           await LocalStorage.readValue('my_stop_alert_${vehicle.id}');
+      final savedLead =
+          await LocalStorage.readValue('my_stop_lead_m_${vehicle.id}');
       if (!mounted) return;
       setState(() {
-        _routeStops = stops;
+        _isSubUser = subFlag == '1';
+        _routeStops = bundle.stops;
+        _activeDelay = bundle.activeDelay;
+        _mySkips = bundle.mySkips;
+        _skipCountByStop = bundle.skipCountByStop;
         _myStopId = int.tryParse(savedId ?? '');
-        if (_myStopId != null && !stops.any((s) => s.id == _myStopId)) {
+        if (_myStopId != null && !bundle.stops.any((s) => s.id == _myStopId)) {
           _myStopId = null; // the school deleted that stop
         }
         _myStopAlert = savedAlert == '1' && _myStopId != null;
+        _myStopLeadMetres = int.tryParse(savedLead ?? '') ?? 0;
       });
       _restartEtaPolling();
     } catch (_) {
@@ -362,19 +379,28 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     }
   }
 
-  Future<void> _saveMyStop(VehicleRecord vehicle, int? stopId, bool alert) async {
+  Future<void> _saveMyStop(
+    VehicleRecord vehicle,
+    int? stopId,
+    bool alert,
+    int leadMetres,
+  ) async {
     final previousStop = _myStopId;
     final previousAlert = _myStopAlert;
+    final previousLead = _myStopLeadMetres;
 
     setState(() {
       _myStopId = stopId;
       _myStopAlert = stopId != null && alert;
+      _myStopLeadMetres = stopId != null && alert ? leadMetres : 0;
       _stopEta = null;
     });
     await LocalStorage.setValue(
         'my_stop_${vehicle.id}', stopId?.toString() ?? '');
     await LocalStorage.setValue(
         'my_stop_alert_${vehicle.id}', (stopId != null && alert) ? '1' : '0');
+    await LocalStorage.setValue(
+        'my_stop_lead_m_${vehicle.id}', _myStopLeadMetres.toString());
     _restartEtaPolling();
 
     // Server-side subscription follows the choice, best-effort: the ETA chip
@@ -387,9 +413,21 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
       }
       if (stopId != null && alert) {
         await _trackRepository.setStopAlert(
-            imei: vehicle.imei, stopId: stopId, enable: true);
+            imei: vehicle.imei,
+            stopId: stopId,
+            enable: true,
+            leadMetres: leadMetres);
       }
     } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _myStopAlert = previousAlert && previousStop == stopId;
+        _myStopLeadMetres = previousLead;
+      });
+      await LocalStorage.setValue(
+          'my_stop_alert_${vehicle.id}', _myStopAlert ? '1' : '0');
+      await LocalStorage.setValue(
+          'my_stop_lead_m_${vehicle.id}', _myStopLeadMetres.toString());
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppStrings.of(context).tf('stop_alert_failed', {'error': error.toString()}))),
@@ -1963,6 +2001,14 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                         const SizedBox(height: 12),
                         Row(
                           children: [
+                            Expanded(child: _buildMetricBox(LucideIcons.navigation, vehicle.todayKm.toStringAsFixed(1), 'km', AppStrings.of(context).t('today_km_label'), AppTheme.primaryBlue)),
+                            const SizedBox(width: 8),
+                            Expanded(child: _buildMetricBox(LucideIcons.history, '${vehicle.lastSpeed.round()}', 'km/h', AppStrings.of(context).t('last_speed_label'), Colors.teal)),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
                             Expanded(child: _buildMetricBox(LucideIcons.bell, settings.notificationEnabled == 1 ? 'ON' : 'OFF', '', 'Alerts', settings.notificationEnabled == 1 ? Colors.green : Colors.grey)),
                             const SizedBox(width: 8),
                             Expanded(child: _buildMetricBox(LucideIcons.shieldCheck, settings.guardActive == 1 ? 'ON' : 'OFF', '', 'Guard', settings.guardActive == 1 ? Colors.orange : Colors.grey)),
@@ -2231,132 +2277,26 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     setState(() => _timeline = events);
   }
 
-  /// "Today's journey" as a slide-up sheet - the same pattern as the
-  /// vehicle sheet on the home map: a small trigger, the details slide up
-  /// from below, and a long day just scrolls inside the sheet.
+  /// "Today's journey" visual vertical timeline drawer.
   void _openTodaySheet(VehicleRecord vehicle) {
-    final strings = AppStrings.of(context);
-
-    // "Bus started" on a car read as a bug to the owner. The word follows
-    // the vehicle's own type; anything unrecognised gets the generic word,
-    // which also keeps the Punjabi/Hindi grammar safe.
-    final typeKey = vehicleTypeWordKey(vehicle.typeName);
-
-    String labelFor(TimelineEvent e) {
-      switch (e.type) {
-        case 'trip_start':
-          return strings
-              .tf('tl_left', {'veh': strings.t(typeKey)});
-        case 'trip_end':
-          return e.distanceKm != null
-              ? strings.tf('tl_trip_end_km',
-                  {'km': e.distanceKm!.toStringAsFixed(1)})
-              : strings.t('tl_trip_end');
-        case 'stop':
-          return strings.tf('tl_reached', {'name': e.stopName});
-        default:
-          return e.type;
-      }
-    }
-
-    IconData iconFor(TimelineEvent e) {
-      switch (e.type) {
-        case 'trip_start':
-          return Icons.play_circle_outline_rounded;
-        case 'trip_end':
-          return Icons.flag_circle_outlined;
-        default:
-          return Icons.location_on_outlined;
-      }
-    }
-
-    showModalBottomSheet<void>(
+    final chosen = _myStopId == null
+        ? null
+        : _routeStops.where((s) => s.id == _myStopId).firstOrNull;
+    showTodayJourneyDrawer(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) => Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(sheetContext).size.height * 0.7,
-        ),
-        decoration: BoxDecoration(
-          color: Theme.of(sheetContext).cardColor,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const SizedBox(height: 10),
-            Container(
-              width: 42,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade300,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
-              child: Row(
-                children: <Widget>[
-                  Icon(LucideIcons.calendarClock,
-                      size: 18, color: AppTheme.primaryBlue),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      strings.t('today_journey'),
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w800, fontSize: 16),
-                    ),
-                  ),
-                  Text(
-                    vehicle.displayName,
-                    style: TextStyle(
-                        fontSize: 12, color: Colors.grey.shade600),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-            Flexible(
-              child: ListView.builder(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-                itemCount: _timeline.length,
-                itemBuilder: (_, i) {
-                  final e = _timeline[i];
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Row(
-                      children: <Widget>[
-                        Icon(iconFor(e),
-                            size: 18, color: AppTheme.primaryBlue),
-                        const SizedBox(width: 10),
-                        Text(
-                          e.time,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13.5,
-                            fontFeatures: <FontFeature>[
-                              FontFeature.tabularFigures(),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            labelFor(e),
-                            style: const TextStyle(fontSize: 13.5),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
+      vehicle: vehicle,
+      events: _timeline,
+      highlightStopName: chosen?.name,
+      onRefresh: () async {
+        final events = await _trackRepository.fetchDayTimeline(
+          vehicleId: vehicle.id,
+          imei: vehicle.imei,
+        );
+        if (mounted) setState(() => _timeline = events);
+        return events;
+      },
+      onLoadStopVisits: () => _trackRepository.fetchStopVisitReport(
+        imei: vehicle.imei,
       ),
     );
   }
@@ -2367,10 +2307,22 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     final RouteStop? chosen = _myStopId == null
         ? null
         : _routeStops.where((s) => s.id == _myStopId).firstOrNull;
+    final progress = RouteProgress.compute(
+      stops: _routeStops,
+      busLat: vehicle.latitude,
+      busLng: vehicle.longitude,
+      chosenStop: chosen,
+    );
+    final gateStatus = SchoolGateStatus.evaluate(
+      vehicle: vehicle,
+      stops: _routeStops,
+      busLat: vehicle.latitude,
+      busLng: vehicle.longitude,
+    );
 
     String etaLine;
     if (chosen == null) {
-      etaLine = 'Choose your stop to see when the bus is near';
+      etaLine = 'Choose your stop or drop a home pin';
     } else if (_stopEta?.hasEta == true) {
       final min = _stopEta!.etaMinutes!;
       etaLine = min <= 1 ? 'Bus is arriving now' : 'Bus is about $min min away';
@@ -2404,67 +2356,112 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
           child: InkWell(
             onTap: () => _showMyStopPicker(vehicle),
             borderRadius: BorderRadius.circular(12),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primaryGreen.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    LucideIcons.mapPin,
-                    color: AppTheme.primaryGreen,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        chosen == null
-                            ? 'My Stop'
-                            : 'My Stop: ${chosen.displayName}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                        ),
+                Row(
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.primaryGreen.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        etaLine,
-                        maxLines: 2,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: _stopEta?.hasEta == true
-                              ? AppTheme.primaryGreen
-                              : Colors.grey.shade600,
-                        ),
+                      child: const Icon(
+                        LucideIcons.mapPin,
+                        color: AppTheme.primaryGreen,
+                        size: 20,
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            chosen == null
+                                ? 'My Stop'
+                                : 'My Stop: ${chosen.displayName}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            etaLine,
+                            maxLines: 2,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: _stopEta?.hasEta == true
+                                  ? AppTheme.primaryGreen
+                                  : Colors.grey.shade600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (chosen != null)
+                      Icon(
+                        _myStopAlert
+                            ? LucideIcons.bellRing
+                            : LucideIcons.bellOff,
+                        size: 18,
+                        color: _myStopAlert
+                            ? AppTheme.primaryGreen
+                            : Colors.grey.shade400,
+                      ),
+                    const SizedBox(width: 6),
+                    Icon(
+                      LucideIcons.chevronRight,
+                      size: 18,
+                      color: Colors.grey.shade400,
+                    ),
+                  ],
                 ),
-                if (chosen != null)
-                  Icon(
-                    _myStopAlert
-                        ? LucideIcons.bellRing
-                        : LucideIcons.bellOff,
-                    size: 18,
-                    color: _myStopAlert
-                        ? AppTheme.primaryGreen
-                        : Colors.grey.shade400,
+                if (_routeStops.isNotEmpty || gateStatus.hasBadge) ...<Widget>[
+                  const SizedBox(height: 10),
+                  RouteProgressPill(progress: progress, gateStatus: gateStatus),
+                ],
+                if (_activeDelay != null) ...<Widget>[
+                  const SizedBox(height: 10),
+                  BusDelayAlertBanner(
+                    delay: _activeDelay!,
+                    onClear: !_isSubUser
+                        ? () async {
+                            try {
+                              await _trackRepository.broadcastBusDelay(
+                                imei: vehicle.imei,
+                                clear: true,
+                              );
+                              if (mounted) setState(() => _activeDelay = null);
+                            } catch (_) {}
+                          }
+                        : null,
                   ),
-                const SizedBox(width: 6),
-                Icon(
-                  LucideIcons.chevronRight,
-                  size: 18,
-                  color: Colors.grey.shade400,
-                ),
+                ],
+                if (!_isSubUser && _routeStops.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () async {
+                        final updated = await showBroadcastDelaySheet(
+                          context: context,
+                          vehicle: vehicle,
+                          repository: _trackRepository,
+                          currentDelay: _activeDelay,
+                        );
+                        if (mounted) setState(() => _activeDelay = updated);
+                      },
+                      icon: const Icon(LucideIcons.megaphone, size: 15),
+                      label: Text(AppStrings.of(context).t('broadcast_delay')),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -2474,95 +2471,31 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     );
   }
 
-  void _showMyStopPicker(VehicleRecord vehicle) {
-    final sorted = List<RouteStop>.from(_routeStops)
-      ..sort((a, b) => a.seq != b.seq
-          ? a.seq.compareTo(b.seq)
-          : a.id.compareTo(b.id));
-    int? pickedId = _myStopId;
-    bool alertOn = _myStopAlert;
-
-    showModalBottomSheet<void>(
+  Future<void> _showMyStopPicker(VehicleRecord vehicle) async {
+    final res = await showMyStopSheet(
       context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (sheetContext, setSheetState) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            20, 20, 20, 20 + MediaQuery.of(sheetContext).viewInsets.bottom),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              const Text(
-                'Choose your stop',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Saved on this phone only — every parent picks their own.',
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-              ),
-              const SizedBox(height: 8),
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: <Widget>[
-                    RadioListTile<int?>(
-                      dense: true,
-                      value: null,
-                      groupValue: pickedId,
-                      title: Text(AppStrings.of(context).t('no_stop_hide_eta')),
-                      onChanged: (v) => setSheetState(() {
-                        pickedId = null;
-                        alertOn = false;
-                      }),
-                    ),
-                    ...sorted.map(
-                      (s) => RadioListTile<int?>(
-                        dense: true,
-                        value: s.id,
-                        groupValue: pickedId,
-                        title: Text(s.displayName),
-                        onChanged: (v) => setSheetState(() => pickedId = v),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              SwitchListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                value: alertOn && pickedId != null,
-                onChanged: pickedId == null
-                    ? null
-                    : (v) => setSheetState(() => alertOn = v),
-                title: const Text(
-                  'Notify me when the bus is near',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                ),
-                subtitle: const Text(
-                  'Only this phone gets the alert',
-                  style: TextStyle(fontSize: 11),
-                ),
-              ),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.of(sheetContext).pop();
-                    _saveMyStop(vehicle, pickedId, alertOn);
-                  },
-                  child: Text(AppStrings.of(context).t('save')),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+      vehicle: vehicle,
+      routeStops: _routeStops,
+      repository: _trackRepository,
+      currentStopId: _myStopId,
+      currentAlertEnabled: _myStopAlert,
+      currentLeadMetres: _myStopLeadMetres,
+      currentSkips: _mySkips,
+      skipCountByStop: _skipCountByStop,
     );
+    if (!mounted || res == null) return;
+    setState(() {
+      if (res.updatedStops != null) _routeStops = res.updatedStops!;
+      if (res.updatedSkips != null) _mySkips = res.updatedSkips!;
+    });
+    if (res.saved) {
+      await _saveMyStop(
+        vehicle,
+        res.stopId,
+        res.alertEnabled,
+        res.leadMetres,
+      );
+    }
   }
 
   Widget _buildDriverCard(VehicleRecord vehicle) {
@@ -3637,18 +3570,4 @@ class _StatusPill extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Which localisation key names this vehicle's KIND, from its free-text type
-/// name ("School Bus", "Car", "Motor Cycle"...). Pure, so tests can pin it.
-String vehicleTypeWordKey(String typeName) {
-  final t = typeName.toLowerCase();
-  if (t.contains('bus')) return 'veh_bus';
-  if (t.contains('car') || t.contains('cab')) return 'veh_car';
-  if (t.contains('bike') || t.contains('cycle') || t.contains('scoot') ||
-      t.contains('activa')) {
-    return 'veh_bike';
-  }
-  if (t.contains('truck') || t.contains('lorr')) return 'veh_truck';
-  return 'veh_generic';
 }

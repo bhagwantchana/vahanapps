@@ -20,4 +20,5 @@ class PreferencesKey {
   static const String isSubUser = 'isSubUser';
   static const String viewMode = 'viewMode';
   static const String username = 'username';
+  static const String parentPinDeviceKey = 'parent_pin_device_key';
 }

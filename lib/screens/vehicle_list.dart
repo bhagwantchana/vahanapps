@@ -575,7 +575,9 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
             children: [
               Expanded(child: _buildMetricTile(LucideIcons.gauge, '${vehicle.speed.round()}', 'km/h', strings.t('speed_label'), Colors.blue)),
               const SizedBox(width: 8),
-              Expanded(child: _buildMetricTile(LucideIcons.activity, vehicle.currentOdometer.toStringAsFixed(0), 'km', 'ODOMETER', Colors.purple)),
+              Expanded(child: _buildMetricTile(LucideIcons.navigation, vehicle.todayKm.toStringAsFixed(1), 'km', strings.t('today_km_label'), AppTheme.primaryBlue)),
+              const SizedBox(width: 8),
+              Expanded(child: _buildMetricTile(LucideIcons.history, '${vehicle.lastSpeed.round()}', 'km/h', strings.t('last_speed_label'), Colors.teal)),
               const SizedBox(width: 8),
               Expanded(child: _buildMetricTile(LucideIcons.power, vehicle.engineOn ? strings.t('on') : strings.t('off'), '', strings.t('engine'), vehicle.engineOn ? Colors.green : Colors.red)),
             ],

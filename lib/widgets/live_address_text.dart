@@ -226,14 +226,19 @@ class _LiveAddressTextState extends State<LiveAddressText> {
           final street = (p.street ?? '').trim();
           final subLocality = (p.subLocality ?? '').trim();
           final locality = (p.locality ?? '').trim();
+          final subAdmin = (p.subAdministrativeArea ?? '').trim();
           final admin = (p.administrativeArea ?? '').trim();
 
-          final hasAnchor = locality.isNotEmpty || admin.isNotEmpty;
+          final hasAnchor = subLocality.isNotEmpty ||
+              locality.isNotEmpty ||
+              subAdmin.isNotEmpty ||
+              admin.isNotEmpty;
           if (hasAnchor) {
+            final cityOrTehsil = locality.isNotEmpty ? locality : subAdmin;
             final parts = <String>[
               if (street.isNotEmpty) street,
-              if (subLocality.isNotEmpty && locality.isNotEmpty) subLocality,
-              if (locality.isNotEmpty) locality,
+              if (subLocality.isNotEmpty) subLocality,
+              if (cityOrTehsil.isNotEmpty) cityOrTehsil,
               if (admin.isNotEmpty) admin,
             ];
             final cleaned = <String>[];

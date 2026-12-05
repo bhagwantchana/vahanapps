@@ -10,6 +10,7 @@ import 'package:fleet_monitor/l10n/app_strings.dart';
 import 'package:fleet_monitor/models/vehicle_record.dart';
 import 'package:fleet_monitor/models/vehicle_track_point.dart';
 import 'package:fleet_monitor/repositorys/single_track_repository.dart';
+import 'package:fleet_monitor/widgets/live_address_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -44,6 +45,8 @@ class _TripReplayScreenState extends State<TripReplayScreen>
 
   VehicleRecord? _vehicle;
   List<VehicleTrackPoint> _points = <VehicleTrackPoint>[];
+  List<BriefStopPin> _briefStops = const <BriefStopPin>[];
+  BriefStopPin? _selectedBriefStop;
   bool _loading = false;
   String _error = '';
 
@@ -148,9 +151,12 @@ class _TripReplayScreenState extends State<TripReplayScreen>
         to: _to,
       );
       final points = _dedupeConsecutive(fetched);
+      final briefStops = extractBriefStops(points, minDwellSeconds: 20);
       if (!mounted) return;
       setState(() {
         _points = points;
+        _briefStops = briefStops;
+        _selectedBriefStop = null;
         _loading = false;
         _displayedBearing = _segmentBearing(0);
       });
@@ -479,6 +485,54 @@ class _TripReplayScreenState extends State<TripReplayScreen>
             ),
             MarkerLayer(
               markers: <Marker>[
+                for (final bs in _briefStops)
+                  Marker(
+                    point: bs.point,
+                    width: 66,
+                    height: 32,
+                    child: GestureDetector(
+                      onTap: () {
+                        _animController.stop();
+                        setState(() {
+                          _playing = false;
+                          _selectedBriefStop = bs;
+                          _currentIndex = bs.pointIndex.clamp(0, _points.length - 1);
+                        });
+                        try {
+                          _mapController.move(bs.point, math.max(_mapController.camera.zoom, 15.0));
+                        } catch (_) {}
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: _selectedBriefStop == bs
+                              ? const Color(0xFFB45309)
+                              : const Color(0xFFF59E0B),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: Colors.white, width: 1.5),
+                          boxShadow: const <BoxShadow>[
+                            BoxShadow(color: Colors.black26, blurRadius: 4),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: <Widget>[
+                            const Icon(Icons.pause, size: 11, color: Colors.white),
+                            const SizedBox(width: 2),
+                            Text(
+                              bs.dwellLabel,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 Marker(
                   point: polyline.first,
                   child: const Icon(Icons.flag, color: Colors.green, size: 28),
@@ -500,6 +554,92 @@ class _TripReplayScreenState extends State<TripReplayScreen>
             ),
           ],
         ),
+        if (_briefStops.isNotEmpty)
+          Positioned(
+            top: 12,
+            left: 12,
+            child: Material(
+              color: Theme.of(context).cardColor.withValues(alpha: 0.94),
+              borderRadius: BorderRadius.circular(18),
+              elevation: 3,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: Text(
+                  AppStrings.of(context).tf(
+                    'stop_pins_count',
+                    {'n': '${_briefStops.length}'},
+                  ),
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFFB45309),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (_selectedBriefStop != null)
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 12,
+            child: Material(
+              color: Theme.of(context).cardColor,
+              borderRadius: BorderRadius.circular(16),
+              elevation: 6,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                child: Row(
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF3C7),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.pause_circle_filled,
+                        size: 20,
+                        color: Color(0xFFD97706),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            'Stopped ${_selectedBriefStop!.dwellLabel} · ${_selectedBriefStop!.timeRangeLabel}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          LiveAddressText(
+                            latitude: _selectedBriefStop!.latitude,
+                            longitude: _selectedBriefStop!.longitude,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: Colors.grey.shade700,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 2,
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () => setState(() => _selectedBriefStop = null),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         Positioned(
           top: 12,
           right: 12,

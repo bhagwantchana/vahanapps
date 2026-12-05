@@ -135,4 +135,34 @@ void main() {
       expect(a.mergeLiveFixFrom(c).cachedAddress, '');
     });
   });
+
+  group('daily km and last speed preservation on live fixes', () {
+    test('retains last moving speed when vehicle stops at speed 0', () {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final moving = VehicleRecord(
+        id: 1,
+        latitude: 31.188,
+        longitude: 75.688,
+        speed: 44,
+        lastSpeed: 44,
+        todayKm: 38.4,
+        tsEpochMs: now,
+        hasLiveLocation: true,
+      );
+      final stoppedFix = VehicleRecord(
+        id: 1,
+        latitude: 31.188,
+        longitude: 75.688,
+        speed: 0,
+        lastSpeed: 0,
+        todayKm: 0,
+        tsEpochMs: now + 5000,
+        hasLiveLocation: true,
+      );
+      final merged = moving.mergeLiveFixFrom(stoppedFix);
+      expect(merged.speed, 0);
+      expect(merged.lastSpeed, 44);
+      expect(merged.todayKm, 38.4);
+    });
+  });
 }

@@ -721,7 +721,12 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
   /// slow traffic wobbles across the 5 km/h moving threshold (the filmed
   /// "blink"). Counts and filters elsewhere still use the raw statusKey.
   String _status(VehicleRecord v) => _statusSmoother.shownFor(
-      v.id, v.statusKey, DateTime.now().millisecondsSinceEpoch);
+        v.id,
+        v.statusKey,
+        DateTime.now().millisecondsSinceEpoch,
+        holdMs: 3000,
+        instant: !v.engineOn || v.speed <= 1,
+      );
 
   Color _statusColor(String status) {
     switch (status) {

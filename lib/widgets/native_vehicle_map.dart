@@ -818,7 +818,12 @@ class _NativeVehicleMapState extends State<NativeVehicleMap>
       final statusById = <int, String>{
         for (final vehicle in visible)
           vehicle.id: _statusSmoother.shownFor(
-              vehicle.id, _vehicleStatus(vehicle), nowForStatus),
+            vehicle.id,
+            _vehicleStatus(vehicle),
+            nowForStatus,
+            holdMs: 3000,
+            instant: !vehicle.engineOn || vehicle.speed <= 1,
+          ),
       };
       await _ensureImages(visible, statusById, gen);
       if (!mounted || _controller == null || gen != _styleGeneration) {
