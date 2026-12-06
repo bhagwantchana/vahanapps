@@ -49,7 +49,9 @@ class _TripReplayScreenState extends State<TripReplayScreen>
   List<BriefStopCluster> _briefClusters = const <BriefStopCluster>[];
   BriefStopCluster? _selectedCluster;
   int _selectedClusterStopIndex = 0;
-  int _minStopFilterSec = 20;
+  int _minStopFilterSec = 120;
+  static const int _minExtractedStopSec = 40;
+  static const int _maxReplayStopClusters = 12;
   bool _loading = false;
   String _error = '';
 
@@ -154,12 +156,19 @@ class _TripReplayScreenState extends State<TripReplayScreen>
         to: _to,
       );
       final points = _dedupeConsecutive(fetched);
-      final briefStops = extractBriefStops(points, minDwellSeconds: 20);
-      final briefClusters = clusterBriefStops(briefStops, radiusMeters: 45);
+      final briefStops =
+          extractBriefStops(points, minDwellSeconds: _minExtractedStopSec);
+      // Default to major halts (>= 2m) when available so long trips aren't
+      // flooded; if a trip only has 40s-2m pauses, show those automatically.
+      final defaultMinSec = briefStops.any((b) => b.dwellSeconds >= 120)
+          ? 120
+          : _minExtractedStopSec;
+      final briefClusters = _buildReplayStopClusters(briefStops, defaultMinSec);
       if (!mounted) return;
       setState(() {
         _points = points;
         _briefStops = briefStops;
+        _minStopFilterSec = defaultMinSec;
         _briefClusters = briefClusters;
         _selectedCluster = null;
         _selectedClusterStopIndex = 0;
@@ -217,6 +226,25 @@ class _TripReplayScreenState extends State<TripReplayScreen>
       return dm(_from);
     }
     return '${dm(_from)} - ${dm(_to)}';
+  }
+
+  List<BriefStopCluster> _buildReplayStopClusters(
+    List<BriefStopPin> stops,
+    int minSeconds,
+  ) {
+    final filtered =
+        stops.where((b) => b.dwellSeconds >= minSeconds).toList();
+    final clustered = clusterBriefStops(filtered, radiusMeters: 60);
+    return capBriefStopClusters(clustered, maxClusters: _maxReplayStopClusters);
+  }
+
+  void _setStopFilter(int minSeconds) {
+    final clusters = _buildReplayStopClusters(_briefStops, minSeconds);
+    setState(() {
+      _minStopFilterSec = minSeconds;
+      _briefClusters = clusters;
+      _selectedCluster = null;
+    });
   }
 
   Future<void> _pickWindow() async {
@@ -585,7 +613,10 @@ class _TripReplayScreenState extends State<TripReplayScreen>
                       child: Text(
                         AppStrings.of(context).tf(
                           'stop_pins_count',
-                          {'n': '${_briefStops.where((b) => b.dwellSeconds >= _minStopFilterSec).length}'},
+                          {
+                            'n':
+                                '${_briefClusters.fold<int>(0, (sum, c) => sum + c.count)}'
+                          },
                         ),
                         style: const TextStyle(
                           fontSize: 11.5,
@@ -598,28 +629,14 @@ class _TripReplayScreenState extends State<TripReplayScreen>
                   const SizedBox(width: 6),
                   _StopFilterChip(
                     label: AppStrings.of(context).t('all_stops'),
-                    selected: _minStopFilterSec == 20,
-                    onTap: () {
-                      final filtered = _briefStops.where((b) => b.dwellSeconds >= 20).toList();
-                      setState(() {
-                        _minStopFilterSec = 20;
-                        _briefClusters = clusterBriefStops(filtered, radiusMeters: 45);
-                        _selectedCluster = null;
-                      });
-                    },
+                    selected: _minStopFilterSec == _minExtractedStopSec,
+                    onTap: () => _setStopFilter(_minExtractedStopSec),
                   ),
                   const SizedBox(width: 5),
                   _StopFilterChip(
                     label: AppStrings.of(context).t('long_stops_2m'),
                     selected: _minStopFilterSec == 120,
-                    onTap: () {
-                      final filtered = _briefStops.where((b) => b.dwellSeconds >= 120).toList();
-                      setState(() {
-                        _minStopFilterSec = 120;
-                        _briefClusters = clusterBriefStops(filtered, radiusMeters: 45);
-                        _selectedCluster = null;
-                      });
-                    },
+                    onTap: () => _setStopFilter(120),
                   ),
                 ],
               ),

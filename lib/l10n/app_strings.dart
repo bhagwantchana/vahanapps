@@ -1686,9 +1686,9 @@ class AppStrings {
       'pa': 'ਬੈਟਰੀ ਘੱਟ',
     },
     'all_stops': <String, String>{
-      'en': 'All (20s+)',
-      'hi': 'सभी (20s+)',
-      'pa': 'ਸਾਰੇ (20s+)',
+      'en': 'All (40s+)',
+      'hi': 'सभी (40s+)',
+      'pa': 'ਸਾਰੇ (40s+)',
     },
     'long_stops_2m': <String, String>{
       'en': 'Stops >= 2m',

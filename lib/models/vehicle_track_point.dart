@@ -70,7 +70,7 @@ class BriefStopPin {
 /// track for clickable stop markers in Replay.
 List<BriefStopPin> extractBriefStops(
   List<VehicleTrackPoint> points, {
-  int minDwellSeconds = 20,
+  int minDwellSeconds = 40,
   double maxSpreadMeters = 45,
 }) {
   if (points.length < 2) return const <BriefStopPin>[];
@@ -193,11 +193,13 @@ class BriefStopCluster {
   BriefStopPin get primary => stops.first;
   LatLng get point => primary.point;
   int get count => stops.length;
+  int get totalDwellSeconds =>
+      stops.fold<int>(0, (sum, s) => sum + s.dwellSeconds);
 }
 
 List<BriefStopCluster> clusterBriefStops(
   List<BriefStopPin> stops, {
-  double radiusMeters = 45,
+  double radiusMeters = 60,
 }) {
   if (stops.isEmpty) return const <BriefStopCluster>[];
   const distCalc = Distance();
@@ -219,4 +221,24 @@ List<BriefStopCluster> clusterBriefStops(
     }
   }
   return clusters.map((c) => BriefStopCluster(stops: c)).toList();
+}
+
+/// Cap replay stop markers at [maxClusters], keeping the halts where the
+/// vehicle stopped longest while preserving chronological order along the route.
+List<BriefStopCluster> capBriefStopClusters(
+  List<BriefStopCluster> clusters, {
+  int maxClusters = 12,
+}) {
+  if (maxClusters <= 0 || clusters.length <= maxClusters) {
+    return clusters;
+  }
+  final ranked = List<BriefStopCluster>.from(clusters)
+    ..sort((a, b) {
+      final dwellCmp = b.totalDwellSeconds.compareTo(a.totalDwellSeconds);
+      if (dwellCmp != 0) return dwellCmp;
+      return a.primary.pointIndex.compareTo(b.primary.pointIndex);
+    });
+  final top = ranked.take(maxClusters).toList()
+    ..sort((a, b) => a.primary.pointIndex.compareTo(b.primary.pointIndex));
+  return top;
 }
