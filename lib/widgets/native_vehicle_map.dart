@@ -821,7 +821,7 @@ class _NativeVehicleMapState extends State<NativeVehicleMap>
             vehicle.id,
             _vehicleStatus(vehicle),
             nowForStatus,
-            holdMs: 3000,
+            holdMs: 10000,
             instant: !vehicle.engineOn || vehicle.speed <= 1,
           ),
       };

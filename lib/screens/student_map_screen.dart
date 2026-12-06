@@ -14,6 +14,8 @@ import 'package:fleet_monitor/repositorys/single_track_repository.dart';
 import 'package:fleet_monitor/repositorys/vehicle_repository.dart';
 import 'package:fleet_monitor/screens/login_screen.dart';
 import 'package:fleet_monitor/screens/profile_screen.dart';
+import 'package:fleet_monitor/services/lifecycle_refresh.dart';
+import 'package:fleet_monitor/services/sse_client.dart';
 import 'package:fleet_monitor/widgets/native_vehicle_map.dart';
 import 'package:fleet_monitor/widgets/parent_pin_picker.dart';
 import 'package:fleet_monitor/widgets/today_journey_drawer.dart';
@@ -55,6 +57,17 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   bool _webLoading = true;
   bool _loggingOut = false;
 
+  // Live position + telemetry feed (SSE + lifecycle-aware silent fallback),
+  // mirroring SingleTrackCubit so Share Live Bus, Gate Status, RouteProgress,
+  // and NativeVehicleMap stay real-time without ever reloading the WebView.
+  SseClient? _sseClient;
+  StreamSubscription<SseEvent>? _sseSub;
+  DateTime? _lastLiveAt;
+  LifecycleRefresh? _liveRefresh;
+  final List<LatLng> _liveTrail = <LatLng>[];
+  int _liveTrailVehicleId = 0;
+  static const int _liveTrailMax = 300;
+
   // ── "My Stop" / ETA — floating control on the map edge ────────────────────
   // Same storage keys as the single-vehicle screen (my_stop_<vehicle.id>), so
   // a choice made on either screen is the same choice: it belongs to THIS
@@ -83,33 +96,158 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   @override
   void dispose() {
     _etaTimer?.cancel();
+    _stopLiveSync();
     super.dispose();
   }
 
+  void _stopLiveSync() {
+    _sseSub?.cancel();
+    _sseSub = null;
+    final client = _sseClient;
+    _sseClient = null;
+    if (client != null) {
+      unawaited(client.close());
+    }
+    _liveRefresh?.dispose();
+    _liveRefresh = null;
+  }
+
+  void _growLiveTrail(VehicleRecord vehicle) {
+    if (vehicle.latitude == 0 && vehicle.longitude == 0) return;
+    if (_liveTrailVehicleId != vehicle.id) {
+      _liveTrail.clear();
+      _liveTrailVehicleId = vehicle.id;
+    }
+    final next = LatLng(vehicle.latitude, vehicle.longitude);
+    if (_liveTrail.isNotEmpty) {
+      final meters =
+          const Distance().as(LengthUnit.Meter, _liveTrail.last, next);
+      if (meters > 500) {
+        _liveTrail
+          ..clear()
+          ..add(next);
+        return;
+      }
+      if (vehicle.speed < 4 && meters < 8) return;
+      if (meters < 4) return;
+    }
+    _liveTrail.add(next);
+    if (_liveTrail.length > _liveTrailMax) {
+      _liveTrail.removeAt(0);
+    }
+  }
+
+  void _startLiveSync(VehicleRecord vehicle) {
+    _liveRefresh ??= LifecycleRefresh(
+      interval: const Duration(seconds: 5),
+      onRefresh: _silentRefreshIfStale,
+    )..start();
+
+    if (_sseClient != null) {
+      if (vehicle.userId > 0 && _sseClient!.userId != vehicle.userId) {
+        _sseSub?.cancel();
+        _sseSub = null;
+        unawaited(_sseClient!.close());
+        _sseClient = null;
+      } else {
+        _sseClient!.kick();
+        return;
+      }
+    }
+    if (vehicle.userId <= 0) return;
+    _sseClient = SseClient(
+      userId: vehicle.userId,
+      sig: vehicle.settings?.sseSig ?? '',
+    );
+    _sseSub = _sseClient!.stream.listen(_onSseEvent);
+    _sseClient!.connect();
+  }
+
+  void _onSseEvent(SseEvent event) {
+    if (event.event != 'vehicle' || !mounted) return;
+    final current = _vehicle;
+    if (current == null) return;
+    VehicleRecord incoming;
+    try {
+      incoming = VehicleRecord.fromJson(event.data);
+    } catch (_) {
+      return;
+    }
+    if (incoming.imei.isEmpty || incoming.imei != current.imei) return;
+    final merged = current.mergeLiveFixFrom(incoming);
+    if (identical(merged, current)) return;
+    _lastLiveAt = DateTime.now();
+    setState(() {
+      _vehicle = merged;
+      _growLiveTrail(merged);
+    });
+  }
+
+  Future<void> _silentRefreshIfStale() async {
+    final current = _vehicle;
+    if (current == null || current.imei.isEmpty || !mounted) return;
+    final last = _lastLiveAt;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(seconds: 4)) {
+      return;
+    }
+    try {
+      final res = await _trackRepository.fetchVehicleTrack(current.imei);
+      final incoming = res.data;
+      if (!mounted || incoming == null || incoming.imei != current.imei) return;
+      final updated = current.acceptsLiveFixFrom(incoming)
+          ? incoming
+          : incoming.withLiveFieldsFrom(current);
+      _lastLiveAt = DateTime.now();
+      setState(() {
+        _vehicle = updated;
+        _growLiveTrail(updated);
+      });
+      _startLiveSync(updated);
+    } catch (_) {
+      // Silent by design: next SSE event or poll tick will recover.
+    }
+  }
+
   /// One-shot fetch of the sub-user's assigned vehicle, then load its live
-  /// web-map once. No polling: the web map keeps itself live via its own SSE
-  /// (matching the single-vehicle screen), and the tracking URL's encrypted
-  /// IMEI churns every poll — reloading it would restart the map needlessly.
+  /// web-map once (unless native map mode is selected). SSE + lifecycle
+  /// refresh keep telemetry, gate status, Share card, and NativeVehicleMap live.
   Future<void> _load() async {
     try {
       final result = await _vehicleRepository.fetchVehicles();
       if (!mounted) return;
-      final VehicleRecord? v =
+      VehicleRecord? v =
           result.data.isNotEmpty ? result.data.first : null;
+      if (v != null && v.imei.isNotEmpty) {
+        try {
+          final trackRes = await _trackRepository.fetchVehicleTrack(v.imei);
+          if (trackRes.data != null) {
+            v = trackRes.data;
+          }
+        } catch (_) {
+          // Best-effort: fallback to list record when track settings fail.
+        }
+      }
+      if (!mounted) return;
+      _lastLiveAt = DateTime.now();
       setState(() {
         _vehicle = v;
+        if (v != null) _growLiveTrail(v);
         _loading = false;
       });
       if (v == null) return;
 
-      // Same URL resolution as the single-vehicle live view: prefer the
-      // tracking_url web map, fall back to the Google tracking URL.
+      // Same URL resolution + native-mode check as the single-vehicle live view.
+      final useNativeMode =
+          v.settings?.mobileMapMode.toLowerCase() == 'native';
       final String url =
           v.primaryMapUrl.isNotEmpty ? v.primaryMapUrl : v.googleTrackingUrl;
-      final Uri? parsed = url.isEmpty ? null : Uri.tryParse(url);
+      final Uri? parsed =
+          (!useNativeMode && url.isNotEmpty) ? Uri.tryParse(url) : null;
       if (parsed == null) {
+        _startLiveSync(v);
         _ensureMyStopLoaded(v);
-        return; // no web URL -> native fallback in build()
+        return; // native mode or no web URL -> native fallback in build()
       }
 
       final controller = WebViewController()
@@ -127,6 +265,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
         ..loadRequest(parsed);
       if (!mounted) return;
       setState(() => _webController = controller);
+      _startLiveSync(v);
       _ensureMyStopLoaded(v);
     } catch (_) {
       if (!mounted) return;
@@ -151,11 +290,18 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
           await LocalStorage.readValue('home_pin_snooze_${vehicle.id}');
       if (!mounted) return;
       final resolvedStopId = int.tryParse(savedId ?? '');
-      final validStopId = (resolvedStopId != null &&
+      final parentPin = bundle.stops.where((s) => s.isParentPin).firstOrNull;
+      int? validStopId = (resolvedStopId != null &&
               bundle.stops.any((s) => s.id == resolvedStopId))
           ? resolvedStopId
           : null;
-      final hasParentPin = bundle.stops.any((s) => s.isParentPin);
+      // If local cache hasn't stored a choice yet (savedId == null) and this
+      // phone already has a private Home Pin on the server, auto-adopt it.
+      if (validStopId == null && savedId == null && parentPin != null) {
+        validStopId = parentPin.id;
+        await LocalStorage.setValue('my_stop_${vehicle.id}', '${parentPin.id}');
+      }
+      final hasParentPin = parentPin != null;
       final dismissCount = int.tryParse(dismissRaw ?? '') ?? 0;
       final snoozeUntilMs = int.tryParse(snoozeRaw ?? '') ?? 0;
       final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -447,6 +593,8 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   Future<void> _logout() async {
     if (_loggingOut) return;
     _loggingOut = true;
+    _etaTimer?.cancel();
+    _stopLiveSync();
     final vehicleCubit = context.read<VehicleCubit>();
     final trackCubit = context.read<SingleTrackCubit>();
     final homeCubit = context.read<HomeCubit>();
@@ -479,17 +627,24 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     if (_loading && _vehicle == null) {
       return const Center(child: CircularProgressIndicator());
     }
-    // 3) Have a vehicle but no web URL → in-app native map fallback.
+    // 3) Have a vehicle in native mode or without web URL → live native map.
     if (_vehicle != null) {
       return NativeVehicleMap(
         vehicles: <VehicleRecord>[_vehicle!],
         focusVehicle: _vehicle,
+        trailPoints: _liveTrail,
         followFocusedVehicle: true,
+        moveAnimationDuration: const Duration(milliseconds: 2500),
+        mapProvider: _vehicle!.settings?.mobileMapProvider ?? 'maplibre',
         // Every stop on the child's route, so the map reads as a journey —
         // not one bus wandering an empty map.
         stops: <MapStopPin>[
           for (final st in _routeStops)
-            MapStopPin(st.latitude, st.longitude, '${st.seq}. ${st.name}'),
+            MapStopPin(
+              st.latitude,
+              st.longitude,
+              st.seq > 0 ? '${st.seq}. ${st.name}' : st.name,
+            ),
         ],
         emptyTitle: 'No live location yet',
         emptySubtitle: 'The tracking map will appear once your vehicle reports.',
@@ -656,49 +811,53 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
           )
         : null;
 
-    final double topControlsY = _activeDelay != null ? 162 : 96;
-
     return Scaffold(
       body: SafeArea(
         child: Stack(
           children: <Widget>[
             Positioned.fill(child: _buildMap()),
-            if (_activeDelay != null)
-              Positioned(
-                left: 12,
-                right: 12,
-                top: 84,
-                child: BusDelayAlertBanner(
-                  delay: _activeDelay!,
-                  compact: true,
-                ),
-              ),
-            // Morning/Afternoon direction + live "Stops Away" + School Gate pill.
-            if (progress != null &&
-                (_routeStops.isNotEmpty ||
-                    chosenStop != null ||
-                    (gateStatus?.hasBadge ?? false)))
-              Positioned(
-                left: 12,
-                right: 156,
-                top: topControlsY,
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: RouteProgressPill(
-                    progress: progress,
-                    gateStatus: gateStatus,
-                    compact: true,
+            Positioned(
+              left: 12,
+              right: 12,
+              top: 84,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (_activeDelay != null) ...<Widget>[
+                    BusDelayAlertBanner(
+                      delay: _activeDelay!,
+                      compact: true,
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(
+                        child: (progress != null &&
+                                (_routeStops.isNotEmpty ||
+                                    chosenStop != null ||
+                                    (gateStatus?.hasBadge ?? false)))
+                            ? Align(
+                                alignment: Alignment.topLeft,
+                                child: RouteProgressPill(
+                                  progress: progress,
+                                  gateStatus: gateStatus,
+                                  compact: true,
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                      if (_vehicle != null) ...<Widget>[
+                        const SizedBox(width: 8),
+                        _buildMyStopControl(_vehicle!),
+                      ],
+                    ],
                   ),
-                ),
+                ],
               ),
-            // "My Stop" / Drop Home Pin — always available for student/parent
-            // users even when the school hasn't set up stops yet.
-            if (_vehicle != null)
-              Positioned(
-                right: 12,
-                top: topControlsY,
-                child: _buildMyStopControl(_vehicle!),
-              ),
+            ),
             // Live "Today's Journey" timeline drawer trigger on bottom-left.
             if (_vehicle != null)
               Positioned(
@@ -1015,7 +1174,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                             ),
                           ],
                         ),
-                        if (_pinDismissCount >= 1)
+                      if (_pinDismissCount >= 1)
                           Align(
                             alignment: Alignment.centerRight,
                             child: TextButton(
@@ -1035,76 +1194,6 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                             ),
                           ),
                       ],
-                    ),
-                  ),
-                ),
-              ),
-            // Live Parent Share Card button on bottom-right.
-            if (_vehicle != null)
-              Positioned(
-                right: 12,
-                bottom: 16,
-                child: Material(
-                  color: Theme.of(context).cardTheme.color ?? Colors.white,
-                  borderRadius: BorderRadius.circular(24),
-                  elevation: 4,
-                  shadowColor: Colors.black38,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(24),
-                    onTap: () {
-                      final veh = _vehicle!;
-                      final strings = AppStrings.of(context);
-                      final parts = <String>['Bus: ${veh.displayName}'];
-                      if (gateStatus?.hasBadge == true) {
-                        if (gateStatus!.state == SchoolGateState.atSchool) {
-                          parts.add('Status: ${strings.t('at_school_badge')}');
-                        } else if (gateStatus.state == SchoolGateState.afternoonTrip) {
-                          parts.add('Status: ${strings.t('afternoon_trip_badge')}');
-                        } else if (gateStatus.state == SchoolGateState.morningTrip) {
-                          parts.add('Status: ${strings.t('morning_trip_badge')}');
-                        }
-                      } else {
-                        parts.add('Status: ${veh.statusLabel}');
-                      }
-                      if (progress?.stopsAway != null) {
-                        parts.add(
-                          progress!.stopsAway == 0
-                              ? strings.t('bus_at_your_stop')
-                              : '${progress.stopsAway} stop(s) away',
-                        );
-                      }
-                      parts.add('Speed: ${veh.speed.round()} km/h (Today: ${veh.todayKm.toStringAsFixed(1)} km)');
-                      if (_activeDelay != null) {
-                        parts.add('Delay Notice: ${_activeDelay!.delayMinutes} min');
-                      }
-                      if (busLat != 0 || busLng != 0) {
-                        parts.add('Live Pin: https://maps.google.com/?q=$busLat,$busLng');
-                      }
-                      Share.share(parts.join('\n'));
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          const Icon(
-                            LucideIcons.share2,
-                            size: 16,
-                            color: AppTheme.primaryGreen,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            AppStrings.of(context).t('share_live_bus'),
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
                     ),
                   ),
                 ),

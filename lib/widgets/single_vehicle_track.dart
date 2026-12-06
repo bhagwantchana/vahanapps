@@ -338,9 +338,15 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
         _activeDelay = bundle.activeDelay;
         _mySkips = bundle.mySkips;
         _skipCountByStop = bundle.skipCountByStop;
-        _myStopId = int.tryParse(savedId ?? '');
-        if (_myStopId != null && !bundle.stops.any((s) => s.id == _myStopId)) {
-          _myStopId = null; // the school deleted that stop
+        final savedStopId = int.tryParse(savedId ?? '');
+        if (savedStopId != null && bundle.stops.any((s) => s.id == savedStopId)) {
+          _myStopId = savedStopId;
+        } else if (savedId == null) {
+          // Auto-adopt this phone's private Home Pin when local cache was cleared.
+          final parentPin = bundle.stops.where((s) => s.isParentPin).firstOrNull;
+          _myStopId = parentPin?.id;
+        } else {
+          _myStopId = null; // explicitly cleared or deleted on server
         }
         _myStopAlert = savedAlert == '1' && _myStopId != null;
         _myStopLeadMetres = int.tryParse(savedLead ?? '') ?? 0;
@@ -542,6 +548,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     // Cache the cubit before awaiting the confirm dialog — context.read
     // after the await can throw if the widget was disposed mid-dialog.
     final trackCubit = context.read<SingleTrackCubit>();
+    final vehicleCubit = context.read<VehicleCubit>();
     final shouldProceed =
         await showDialog<bool>(
           context: context,
@@ -577,18 +584,23 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     if (!mounted) {
       return;
     }
+    final errMsg = (!saved && trackCubit.state is SingleTrackErrorState)
+        ? (trackCubit.state as SingleTrackErrorState).message.trim()
+        : '';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           saved
               ? '$commandLabel request queued successfully'
-              : 'Unable to process $commandLabel request',
+              : (errMsg.isNotEmpty
+                  ? errMsg
+                  : 'Unable to process $commandLabel request'),
         ),
         backgroundColor: saved ? AppTheme.primaryGreen : AppColors.red,
       ),
     );
     if (saved) {
-      await _refreshVehicleState(vehicle);
+      unawaited(vehicleCubit.fetchVehicles());
     }
   }
 
@@ -1577,7 +1589,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                                                 MapStopPin(
                                                     st.latitude,
                                                     st.longitude,
-                                                    '${st.seq}. ${st.name}'),
+                                                    st.seq > 0
+                                                        ? '${st.seq}. ${st.name}'
+                                                        : st.name),
                                             ],
                                           )
                                         : NativeVehicleMap(
@@ -1591,7 +1605,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                                                 MapStopPin(
                                                     st.latitude,
                                                     st.longitude,
-                                                    '${st.seq}. ${st.name}'),
+                                                    st.seq > 0
+                                                        ? '${st.seq}. ${st.name}'
+                                                        : st.name),
                                             ],
                                             followFocusedVehicle: true,
                                             onMapTap: liveMapUrl.isNotEmpty
@@ -1988,7 +2004,6 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                         // "My Stop" + ETA — renders nothing until the school
                         // has defined stops for this route.
                         _buildMyStopCard(vehicle),
-                        const SizedBox(height: 16),
                         Row(
                           children: [
                             Expanded(child: _buildMetricBox(LucideIcons.gauge, '${vehicle.speed.round()}', 'km/h', 'Speed', Colors.green)),
@@ -3119,7 +3134,16 @@ class _VehicleLiveMapScreenState extends State<VehicleLiveMapScreen> {
               bottom: 0,
               child: SafeArea(
                 top: false,
-                child: _GlassVehicleBar(vehicle: vehicle),
+                child: BlocBuilder<SingleTrackCubit, SingleTrackState>(
+                  builder: (context, trackState) {
+                    final cubitVehicle = trackState.singleTrackModel?.data;
+                    final liveVehicle =
+                        (cubitVehicle != null && cubitVehicle.id == vehicle.id)
+                            ? cubitVehicle
+                            : vehicle;
+                    return _GlassVehicleBar(vehicle: liveVehicle);
+                  },
+                ),
               ),
             ),
         ],

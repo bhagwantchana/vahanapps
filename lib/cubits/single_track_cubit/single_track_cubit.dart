@@ -43,8 +43,13 @@ class SingleTrackCubit extends Cubit<SingleTrackState> {
   }
 
   Future<void> fetchVehicleTrack(String imei) async {
+    final sameVehicle = state.singleTrackModel?.data?.imei == imei;
     _trackedImei = imei;
-    emit(SingleTrackLoadingState(singleTrackModel: state.singleTrackModel));
+    emit(
+      SingleTrackLoadingState(
+        singleTrackModel: sameVehicle ? state.singleTrackModel : null,
+      ),
+    );
     try {
       final result = await _repository.fetchVehicleTrack(imei);
       if (isClosed) return;
@@ -71,8 +76,11 @@ class SingleTrackCubit extends Cubit<SingleTrackState> {
   Future<void> silentRefreshIfStale({Duration staleAfter = const Duration(seconds: 4)}) async {
     final imei = _trackedImei;
     if (imei == null || imei.isEmpty || isClosed) return;
+    final busy = state.singleTrackModel?.data?.isImmobilizerBusy ?? false;
     final last = _lastLiveAt;
-    if (last != null && DateTime.now().difference(last) < staleAfter) return;
+    if (!busy && last != null && DateTime.now().difference(last) < staleAfter) {
+      return;
+    }
     try {
       final result = await _repository.fetchVehicleTrack(imei);
       if (isClosed || _trackedImei != imei) return;
@@ -85,15 +93,22 @@ class SingleTrackCubit extends Cubit<SingleTrackState> {
   }
 
   void _ensureLiveStream(VehicleRecord? vehicle) {
-    if (_sseClient != null) {
-      // Client exists but may be sitting in a backed-off reconnect wait
-      // (app was backgrounded, network dropped). An app-resume lands here
-      // via silentRefreshIfStale -> revive the stream within ~1 s instead
-      // of waiting out the up-to-30 s backoff. No-op while connected.
-      _sseClient!.kick();
-      return;
-    }
     final userId = vehicle?.userId ?? 0;
+    if (_sseClient != null) {
+      if (userId > 0 && _sseClient!.userId != userId) {
+        _sseSub?.cancel();
+        _sseSub = null;
+        unawaited(_sseClient!.close());
+        _sseClient = null;
+      } else {
+        // Client exists but may be sitting in a backed-off reconnect wait
+        // (app was backgrounded, network dropped). An app-resume lands here
+        // via silentRefreshIfStale -> revive the stream within ~1 s instead
+        // of waiting out the up-to-30 s backoff. No-op while connected.
+        _sseClient!.kick();
+        return;
+      }
+    }
     if (userId <= 0) return;
     // sig: server-computed HMAC (armed GPS_SSE_SECRET) from the settings
     // payload — without it the hardened stream rejects the subscription.

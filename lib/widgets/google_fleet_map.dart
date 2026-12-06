@@ -724,7 +724,7 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
         v.id,
         v.statusKey,
         DateTime.now().millisecondsSinceEpoch,
-        holdMs: 3000,
+        holdMs: 10000,
         instant: !v.engineOn || v.speed <= 1,
       );
 
