@@ -1,5 +1,21 @@
 # VahanConnect — Upcoming Features Roadmap
-> Last Updated: 20 May 2026
+> Last Updated: 2026-12-06
+
+---
+
+## 🔧 Next Release Fix Checklist (Android / Play Console)
+
+### 1. Android R8 / DEX Code Obfuscation (Fix by: Feb 2027)
+- **Play Console Alert:** `DEX code optimization is below our threshold — Obfuscation (1%)` (requires `>= 25%` before Feb 2027; seen on release `101 (1.3.14)`).
+- **Root Cause:** `android/app/build.gradle.kts` currently sets `isMinifyEnabled = false` and `isShrinkResources = false`, and no `proguard-rules.pro` exists yet.
+- **Action for Next Release (`1.3.15+102`):**
+  1. Add `android/app/proguard-rules.pro` keeping reflection/serialization classes for Firebase Messaging & Crashlytics, Google Maps, MapLibre, `flutter_tts`, `webview_flutter`, `local_auth`, and Dio/model classes.
+  2. Set `isMinifyEnabled = true` and `isShrinkResources = true` (plus `proguardFiles(...)`) in `android/app/build.gradle.kts`.
+  3. Test full release APK (`flutter build apk --release`) on a physical Android phone (login, maps, SSE, FCM notifications, TTS voice, Home Pin) to confirm R8 strips nothing needed.
+  4. Build `.aab` and upload `build/app/outputs/mapping/release/mapping.txt` to Play Console / Crashlytics if needed.
+- **Optional Future Maintenance:**
+  - Install Android SDK `cmdline-tools` (`apkanalyzer`) locally so `flutter build appbundle --release` post-strip verification exits `0` automatically.
+  - Plan migration from legacy Kotlin Gradle Plugin (KGP) when upgrading `flutter_tts`, `maplibre_gl`, `google_maps_flutter_android`, etc. to newer Built-in Kotlin versions.
 
 ---
 
