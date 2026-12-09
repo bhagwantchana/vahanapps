@@ -323,6 +323,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   Widget _filterBubble(String label, String current, List<ReportOption> options, Function(String) onSelect) {
+    if (options.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final selectedLabel = options.firstWhere((o) => o.key == current, orElse: () => options.first).label;
     return GestureDetector(
       onTap: () => _showFilterPicker(label, options, current, onSelect),
