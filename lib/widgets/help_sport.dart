@@ -23,7 +23,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
   // empty (first install + offline). Once the API loads, the live list
   // replaces these.
   static const _fallbackEmail = 'globynixsolutions@gmail.com';
-  static const _fallbackPhone = '9803171511';
+  static const _fallbackPhone = '+91-9988779975';
 
   bool _loading = true;
   List<_Contact> _emails = const [];
