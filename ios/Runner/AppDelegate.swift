@@ -14,7 +14,7 @@ import UIKit
 // the default Flutter template wires up Android FCM automatically but
 // leaves iOS for the developer to enable here.
 @main
-@objc class AppDelegate: FlutterAppDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -42,7 +42,10 @@ import UIKit
     // renders a blank map. Run `pod install` after adding google_maps_flutter.
     GMSServices.provideAPIKey("AIzaSyAUtlpCDQ52KHBR_AltqIReHr6QYEmnr88")
 
-    GeneratedPluginRegistrant.register(with: self)
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
   }
 }
