@@ -16,12 +16,14 @@ import 'package:fleet_monitor/screens/login_screen.dart';
 import 'package:fleet_monitor/screens/profile_screen.dart';
 import 'package:fleet_monitor/services/lifecycle_refresh.dart';
 import 'package:fleet_monitor/services/sse_client.dart';
+import 'package:fleet_monitor/widgets/google_fleet_map.dart';
 import 'package:fleet_monitor/widgets/native_vehicle_map.dart';
 import 'package:fleet_monitor/widgets/parent_pin_picker.dart';
 import 'package:fleet_monitor/widgets/today_journey_drawer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:share_plus/share_plus.dart';
@@ -629,23 +631,36 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     }
     // 3) Have a vehicle in native mode or without web URL → live native map.
     if (_vehicle != null) {
+      final mapProvider = _vehicle!.settings?.mobileMapProvider ?? 'google';
+      final stops = <MapStopPin>[
+        for (final st in _routeStops)
+          MapStopPin(
+            st.latitude,
+            st.longitude,
+            st.seq > 0 ? '${st.seq}. ${st.name}' : st.name,
+          ),
+      ];
+      if (mapProvider.toLowerCase() == 'google') {
+        return GoogleFleetMap(
+          vehicles: <VehicleRecord>[_vehicle!],
+          followVehicleId: _vehicle!.id,
+          trailPoints: _liveTrail
+              .map((p) => gmaps.LatLng(p.latitude, p.longitude))
+              .toList(),
+          stops: stops,
+          onVehicleTap: (_) {},
+        );
+      }
       return NativeVehicleMap(
         vehicles: <VehicleRecord>[_vehicle!],
         focusVehicle: _vehicle,
         trailPoints: _liveTrail,
         followFocusedVehicle: true,
         moveAnimationDuration: const Duration(milliseconds: 2500),
-        mapProvider: _vehicle!.settings?.mobileMapProvider ?? 'maplibre',
+        mapProvider: mapProvider,
         // Every stop on the child's route, so the map reads as a journey —
         // not one bus wandering an empty map.
-        stops: <MapStopPin>[
-          for (final st in _routeStops)
-            MapStopPin(
-              st.latitude,
-              st.longitude,
-              st.seq > 0 ? '${st.seq}. ${st.name}' : st.name,
-            ),
-        ],
+        stops: stops,
         emptyTitle: 'No live location yet',
         emptySubtitle: 'The tracking map will appear once your vehicle reports.',
         onVehicleTap: (_) {},
