@@ -297,11 +297,13 @@ class _GeofenceEditorState extends State<_GeofenceEditor> {
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(20, 24, 20, 24 + bottomInset),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(20, 24, 20, 24 + bottomInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Text(
             widget.initial == null
@@ -387,6 +389,7 @@ class _GeofenceEditorState extends State<_GeofenceEditor> {
             ],
           ),
         ],
+        ),
       ),
     );
   }

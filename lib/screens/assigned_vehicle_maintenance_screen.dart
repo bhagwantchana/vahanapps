@@ -231,16 +231,18 @@ class _AssignedVehicleMaintenanceScreenState
                     topRight: Radius.circular(24),
                   ),
                 ),
-                child: Form(
-                  key: formKey,
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          'Add Maintenance',
-                          style: Theme.of(sheetBuildContext).textTheme.titleLarge
+                child: SafeArea(
+                  top: false,
+                  child: Form(
+                    key: formKey,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            'Add Maintenance',
+                            style: Theme.of(sheetBuildContext).textTheme.titleLarge
                               ?.copyWith(
                                 color: AppTheme.primaryBlue,
                                 fontWeight: FontWeight.w800,
@@ -405,6 +407,7 @@ class _AssignedVehicleMaintenanceScreenState
                           ),
                         ),
                       ],
+                    ),
                     ),
                   ),
                 ),
@@ -583,16 +586,18 @@ class _AssignedVehicleMaintenanceScreenState
                     topRight: Radius.circular(24),
                   ),
                 ),
-                child: Form(
-                  key: formKey,
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          'Upload Insurance Document',
-                          style: Theme.of(sheetBuildContext)
+                child: SafeArea(
+                  top: false,
+                  child: Form(
+                    key: formKey,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            'Upload Insurance Document',
+                            style: Theme.of(sheetBuildContext)
                               .textTheme
                               .titleLarge
                               ?.copyWith(
@@ -671,6 +676,7 @@ class _AssignedVehicleMaintenanceScreenState
                           ),
                         ),
                       ],
+                    ),
                     ),
                   ),
                 ),

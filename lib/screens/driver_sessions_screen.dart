@@ -146,10 +146,12 @@ class _DriverSessionsScreenState extends State<DriverSessionsScreen> {
                 ],
               ),
             )
-          : RefreshIndicator(
-              onRefresh: _loadSessions,
-              child: ListView.builder(
-                padding: const EdgeInsets.all(16),
+          : SafeArea(
+              top: false,
+              child: RefreshIndicator(
+                onRefresh: _loadSessions,
+                child: ListView.builder(
+                  padding: const EdgeInsets.all(16),
                 itemCount: _sessions.length,
                 itemBuilder: (context, index) {
                   final session = _sessions[index];
@@ -291,6 +293,7 @@ class _DriverSessionsScreenState extends State<DriverSessionsScreen> {
                     ),
                   );
                 },
+              ),
               ),
             ),
     );

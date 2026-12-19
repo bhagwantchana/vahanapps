@@ -121,8 +121,10 @@ class _DocumentVaultScreenState extends State<DocumentVaultScreen> {
               topRight: Radius.circular(24),
             ),
           ),
-          child: SingleChildScrollView(
-            child: Column(
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
@@ -182,6 +184,7 @@ class _DocumentVaultScreenState extends State<DocumentVaultScreen> {
                   ),
                 ),
               ],
+              ),
             ),
           ),
         );

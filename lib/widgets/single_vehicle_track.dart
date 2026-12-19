@@ -879,9 +879,12 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                     topRight: Radius.circular(24),
                   ),
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                child: SafeArea(
+                  top: false,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
                     const Text(
                       'Vehicle Configuration',
@@ -1023,6 +1026,8 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                       ),
                     ),
                   ],
+                    ),
+                  ),
                 ),
               ),
             );
@@ -1183,7 +1188,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                 bottom: MediaQuery.of(modalContext).viewInsets.bottom,
               ),
               child: Container(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
                 decoration: BoxDecoration(
                   color: Theme.of(context).cardColor,
                   borderRadius: const BorderRadius.only(
@@ -1191,12 +1196,14 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                     topRight: Radius.circular(24),
                   ),
                 ),
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      const Text(
-                        'Start Driver Session',
+                child: SafeArea(
+                  top: false,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const Text(
+                          'Start Driver Session',
                         style: TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.w800,
@@ -1400,6 +1407,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                     ],
                   ),
                 ),
+                ),
               ),
             );
           },
@@ -1411,12 +1419,15 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   void _showFullAddressModal(VehicleRecord vehicle) {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (context) => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
-        child: Column(
+      builder: (context) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
@@ -1468,6 +1479,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
               ),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -1754,11 +1766,13 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                       ),
                     ],
                   ),
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        // Persistent address card — sits DIRECTLY below the
+                  child: SafeArea(
+                    top: false,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          // Persistent address card — sits DIRECTLY below the
                         // map (first child of the scroll area) so the user
                         // sees the resolved street address without having
                         // to scroll past metrics.
@@ -2266,6 +2280,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                         ],
                         const SizedBox(height: 40),
                       ],
+                    ),
                     ),
                   ),
                 ),
@@ -3349,10 +3364,13 @@ class _NativeLiveMapScreenState extends State<NativeLiveMapScreen> {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                child: _GlassVehicleBar(
-                  key: _barKey,
-                  vehicle: vehicle,
-                  showSpeed: true,
+                child: SafeArea(
+                  top: false,
+                  child: _GlassVehicleBar(
+                    key: _barKey,
+                    vehicle: vehicle,
+                    showSpeed: true,
+                  ),
                 ),
               ),
             ],
@@ -3423,11 +3441,12 @@ class _GlassVehicleBar extends StatelessWidget {
                 ],
               ),
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  // Drag handle.
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    // Drag handle.
                   Center(
                     child: Container(
                       width: 38,
@@ -3549,6 +3568,7 @@ class _GlassVehicleBar extends StatelessWidget {
                     ],
                   ),
                 ],
+                ),
               ),
             ),
           ),

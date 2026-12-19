@@ -352,34 +352,37 @@ class _ReportsScreenState extends State<ReportsScreen> {
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (context) => Container(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(AppStrings.of(context).tf('select_title', {'title': title}), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 16),
-            Flexible(
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: options.length,
-                itemBuilder: (context, i) {
-                  final opt = options[i];
-                  final isSelected = opt.key == current;
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(opt.label, style: TextStyle(fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500, color: isSelected ? AppTheme.primaryBlue : Theme.of(context).colorScheme.onSurface)),
-                    trailing: isSelected ? Icon(LucideIcons.check, color: AppTheme.primaryBlue, size: 20) : null,
-                    onTap: () {
-                      onSelect(opt.key);
-                      Navigator.pop(context);
-                    },
-                  );
-                },
+      builder: (context) => SafeArea(
+        top: false,
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(AppStrings.of(context).tf('select_title', {'title': title}), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 16),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: options.length,
+                  itemBuilder: (context, i) {
+                    final opt = options[i];
+                    final isSelected = opt.key == current;
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(opt.label, style: TextStyle(fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500, color: isSelected ? AppTheme.primaryBlue : Theme.of(context).colorScheme.onSurface)),
+                      trailing: isSelected ? Icon(LucideIcons.check, color: AppTheme.primaryBlue, size: 20) : null,
+                      onTap: () {
+                        onSelect(opt.key);
+                        Navigator.pop(context);
+                      },
+                    );
+                  },
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

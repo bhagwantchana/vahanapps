@@ -69,11 +69,14 @@ class _SubUsersScreenState extends State<SubUsersScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (_) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
+      builder: (_) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(context).viewInsets.bottom,
+          ),
+          child: _AddSubUserSheet(repo: _repo),
         ),
-        child: _AddSubUserSheet(repo: _repo),
       ),
     );
     if (created == true) _refresh();

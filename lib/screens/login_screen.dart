@@ -48,9 +48,10 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           child: Scaffold(
             backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-            body: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
+            body: SafeArea(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     double cardWidth = constraints.maxWidth > 400
@@ -234,6 +235,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   },
                 ),
               ),
+            ),
             ),
           ),
         ),

@@ -108,8 +108,10 @@ class _PositionCertificateScreenState extends State<PositionCertificateScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(AppStrings.of(context).t('where_was_it')), elevation: 0),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         children: <Widget>[
           Text(
             widget.vehicleLabel,
@@ -168,6 +170,7 @@ class _PositionCertificateScreenState extends State<PositionCertificateScreen> {
             _resultCard(_result!),
           ],
         ],
+        ),
       ),
     );
   }

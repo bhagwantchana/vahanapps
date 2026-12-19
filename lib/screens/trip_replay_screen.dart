@@ -786,9 +786,11 @@ class _TripReplayScreenState extends State<TripReplayScreen>
           ),
         ],
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
           _buildSpeedGraph(),
           Slider(
             value: progress.clamp(0, 1),
@@ -847,6 +849,7 @@ class _TripReplayScreenState extends State<TripReplayScreen>
             ],
           ),
         ],
+        ),
       ),
     );
   }
