@@ -405,9 +405,16 @@ class StatusSmoother {
     int nowMs, {
     int holdMs = 10000,
     bool instant = false,
+    bool instantOnKeyTransitions = false,
   }) {
     final shown = _shown[id];
-    if (shown == null || instant || holdMs <= 0) {
+    final isMovingIdleFlip =
+        (shown == 'moving' && raw == 'idle') ||
+        (shown == 'idle' && raw == 'moving');
+    if (shown == null ||
+        instant ||
+        holdMs <= 0 ||
+        (instantOnKeyTransitions && !isMovingIdleFlip)) {
       _shown[id] = raw;
       _candidate.remove(id);
       _candidateSince.remove(id);

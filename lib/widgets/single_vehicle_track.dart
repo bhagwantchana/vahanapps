@@ -3338,7 +3338,7 @@ class _NativeLiveMapScreenState extends State<NativeLiveMapScreen> {
                         moveAnimationDuration:
                             const Duration(milliseconds: 2500),
                         mapProvider:
-                            vehicle.settings?.mobileMapProvider ?? 'maplibre',
+                            vehicle.settings?.mobileMapProvider ?? 'google',
                         emptyTitle: vehicle.hasLiveLocation
                             ? 'Map data not available'
                             : 'No live location yet',

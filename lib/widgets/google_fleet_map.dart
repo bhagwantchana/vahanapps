@@ -724,8 +724,9 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
         v.id,
         v.statusKey,
         DateTime.now().millisecondsSinceEpoch,
-        holdMs: 10000,
-        instant: !v.engineOn || v.speed <= 1,
+        holdMs: 5000,
+        instant: !v.engineOn || v.speed <= 1 || v.speed >= 12,
+        instantOnKeyTransitions: true,
       );
 
   Color _statusColor(String status) {

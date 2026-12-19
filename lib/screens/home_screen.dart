@@ -21,6 +21,7 @@ import 'package:fleet_monitor/widgets/drawer.dart';
 import 'package:fleet_monitor/widgets/fleet_full_map.dart';
 import 'package:fleet_monitor/widgets/overview_dashboard.dart';
 import 'package:fleet_monitor/widgets/cards_dashboard.dart';
+import 'package:fleet_monitor/widgets/google_fleet_map.dart';
 import 'package:fleet_monitor/widgets/native_vehicle_map.dart';
 import 'package:fleet_monitor/widgets/single_vehicle_track.dart';
 import 'package:flutter/material.dart';
@@ -497,7 +498,7 @@ class _HomeScreenState extends State<HomeScreen> {
             return FleetFullMap(
               vehicles: liveList,
               moveAnimationDuration: _mapMoveDuration,
-              mapProvider: dashboardData?.mobileMapProvider ?? 'maplibre',
+              mapProvider: dashboardData?.mobileMapProvider ?? 'google',
               emptyTitle: AppStrings.of(context).t('no_vehicles_found'),
               emptySubtitle: AppStrings.of(context).t('connect_device_hint'),
               onTrack: _openVehicleDetail,
@@ -526,7 +527,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   // Fall back to the dashboard list before the first poll lands.
                   _liveVehicles.isNotEmpty ? _liveVehicles : vehicles,
                   useNativeMap,
-                  dashboardData?.mobileMapProvider ?? 'maplibre',
+                  dashboardData?.mobileMapProvider ?? 'google',
                 ),
                 const SizedBox(height: 16),
                 _buildModernStats(stats),
@@ -634,18 +635,23 @@ class _HomeScreenState extends State<HomeScreen> {
           SizedBox(
             height: MediaQuery.of(context).size.height * (_isMapExpanded ? 0.65 : 0.32),
             child: useNativeMap
-                ? NativeVehicleMap(
-                    vehicles: vehicles,
-                    // Glide slightly LONGER than the 4 s poll so the tween
-                    // never fully drains before the next update arrives — the
-                    // marker is always in motion (re-targets from the current
-                    // interpolated point each poll → no move-then-freeze jump).
-                    moveAnimationDuration: _mapMoveDuration,
-                    emptyTitle: AppStrings.of(context).t('no_vehicles_found'),
-                    emptySubtitle: AppStrings.of(context).t('connect_device_hint'),
-                    onVehicleTap: (v) => _openVehicleLiveMap(context, v),
-                    mapProvider: mapProvider,
-                  )
+                ? (mapProvider.toLowerCase() == 'google'
+                    ? GoogleFleetMap(
+                        vehicles: vehicles,
+                        onVehicleTap: (v) => _openVehicleLiveMap(context, v),
+                      )
+                    : NativeVehicleMap(
+                        vehicles: vehicles,
+                        // Glide slightly LONGER than the 4 s poll so the tween
+                        // never fully drains before the next update arrives — the
+                        // marker is always in motion (re-targets from the current
+                        // interpolated point each poll → no move-then-freeze jump).
+                        moveAnimationDuration: _mapMoveDuration,
+                        emptyTitle: AppStrings.of(context).t('no_vehicles_found'),
+                        emptySubtitle: AppStrings.of(context).t('connect_device_hint'),
+                        onVehicleTap: (v) => _openVehicleLiveMap(context, v),
+                        mapProvider: mapProvider,
+                      ))
                 : (_controller == null
                     ? _EmptyMapState(title: AppStrings.of(context).t('loading_map'))
                     : WebViewWidget(

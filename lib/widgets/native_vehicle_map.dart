@@ -821,8 +821,9 @@ class _NativeVehicleMapState extends State<NativeVehicleMap>
             vehicle.id,
             _vehicleStatus(vehicle),
             nowForStatus,
-            holdMs: 10000,
-            instant: !vehicle.engineOn || vehicle.speed <= 1,
+            holdMs: 5000,
+            instant: !vehicle.engineOn || vehicle.speed <= 1 || vehicle.speed >= 12,
+            instantOnKeyTransitions: true,
           ),
       };
       await _ensureImages(visible, statusById, gen);

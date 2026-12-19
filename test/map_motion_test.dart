@@ -412,4 +412,25 @@ void main() {
       expect(angleDeltaDegrees(42, 42), closeTo(0, 1e-9));
     });
   });
+
+  group('StatusSmoother applies start/stop immediately while damping slow-traffic wobble', () {
+    test('stopped to moving or idle and back to stopped updates immediately when enabled', () {
+      final smoother = StatusSmoother();
+      expect(smoother.shownFor(1, 'stopped', 1000, instantOnKeyTransitions: true), 'stopped');
+      expect(smoother.shownFor(1, 'idle', 1100, instantOnKeyTransitions: true), 'idle');
+      expect(smoother.shownFor(1, 'idle', 1200, instantOnKeyTransitions: true), 'idle');
+      expect(smoother.shownFor(1, 'stopped', 1300, instantOnKeyTransitions: true), 'stopped');
+      expect(smoother.shownFor(1, 'moving', 1400, instantOnKeyTransitions: true), 'moving');
+      expect(smoother.shownFor(1, 'stopped', 1500, instantOnKeyTransitions: true), 'stopped');
+    });
+
+    test('moving <-> idle wobble holds for holdMs unless instant is true', () {
+      final smoother = StatusSmoother();
+      expect(smoother.shownFor(2, 'moving', 1000, instantOnKeyTransitions: true), 'moving');
+      expect(smoother.shownFor(2, 'idle', 2000, holdMs: 5000, instantOnKeyTransitions: true), 'moving');
+      expect(smoother.shownFor(2, 'idle', 6999, holdMs: 5000, instantOnKeyTransitions: true), 'moving');
+      expect(smoother.shownFor(2, 'idle', 7000, holdMs: 5000, instantOnKeyTransitions: true), 'idle');
+      expect(smoother.shownFor(2, 'moving', 7500, holdMs: 5000, instant: true, instantOnKeyTransitions: true), 'moving');
+    });
+  });
 }
