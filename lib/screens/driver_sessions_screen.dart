@@ -110,6 +110,9 @@ class _DriverSessionsScreenState extends State<DriverSessionsScreen> {
         builder: (_) => const VehicleDetailScreen(),
       ),
     );
+    if (!mounted) {
+      return;
+    }
     await _loadSessions();
   }
 

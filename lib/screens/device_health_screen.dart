@@ -109,7 +109,12 @@ class _DeviceHealthScreenState extends State<DeviceHealthScreen> {
               child: Text(
                 _error.isEmpty ? 'No data.' : _error,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.black54),
+                style: TextStyle(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.65),
+                ),
               ),
             ),
           ),
@@ -137,7 +142,13 @@ class _DeviceHealthScreenState extends State<DeviceHealthScreen> {
           Center(
             child: Text(
               '${report.ok} device(s) reporting normally',
-              style: const TextStyle(color: Colors.black45, fontSize: 13),
+              style: TextStyle(
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.55),
+                fontSize: 13,
+              ),
             ),
           ),
         ],
@@ -148,9 +159,15 @@ class _DeviceHealthScreenState extends State<DeviceHealthScreen> {
             style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
           ),
           const SizedBox(height: 4),
-          const Text(
+          Text(
             'Included in your account — nothing extra to buy.',
-            style: TextStyle(fontSize: 12.5, color: Colors.black54),
+            style: TextStyle(
+              fontSize: 12.5,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.65),
+            ),
           ),
           const SizedBox(height: 12),
           ...report.hints.map(_hintCard),
@@ -195,7 +212,13 @@ class _DeviceHealthScreenState extends State<DeviceHealthScreen> {
                   needs > 0
                       ? 'A tracker with a fault sends no alerts at all — that silence is why these are worth fixing first.'
                       : 'Every tracker is reporting and wired correctly.',
-                  style: const TextStyle(fontSize: 12.5, color: Colors.black54),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.65),
+                  ),
                 ),
               ],
             ),
@@ -271,9 +294,12 @@ class _DeviceHealthScreenState extends State<DeviceHealthScreen> {
           const SizedBox(height: 8),
           Text(
             hint.body,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12.8,
-              color: Colors.black87,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.87),
               height: 1.4,
             ),
           ),
@@ -304,11 +330,13 @@ class _DeviceHealthScreenState extends State<DeviceHealthScreen> {
 
   Widget _deviceCard(DeviceHealth d) {
     final color = _severityColor[d.severity] ?? Colors.grey;
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).cardColor,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: color.withValues(alpha: 0.35)),
         boxShadow: <BoxShadow>[
@@ -365,21 +393,26 @@ class _DeviceHealthScreenState extends State<DeviceHealthScreen> {
               width: double.infinity,
               padding: const EdgeInsets.all(11),
               decoration: BoxDecoration(
-                color: const Color(0xFFF5F6F8),
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : const Color(0xFFF5F6F8),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  const Icon(LucideIcons.wrench,
-                      size: 15, color: Colors.black45),
+                  Icon(
+                    LucideIcons.wrench,
+                    size: 15,
+                    color: onSurface.withValues(alpha: 0.55),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       d.action,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
-                        color: Colors.black87,
+                        color: onSurface.withValues(alpha: 0.87),
                         height: 1.35,
                       ),
                     ),
@@ -391,7 +424,10 @@ class _DeviceHealthScreenState extends State<DeviceHealthScreen> {
           const SizedBox(height: 8),
           Text(
             'IMEI ${d.imei}',
-            style: const TextStyle(fontSize: 11, color: Colors.black38),
+            style: TextStyle(
+              fontSize: 11,
+              color: onSurface.withValues(alpha: 0.5),
+            ),
           ),
         ],
       ),

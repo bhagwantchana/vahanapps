@@ -556,7 +556,7 @@ class _AddSubUserSheetState extends State<_AddSubUserSheet> {
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: DropdownButtonFormField<String>(
-                value: _viewMode,
+                initialValue: _viewMode,
                 decoration: const InputDecoration(
                   labelText: 'Account type',
                   prefixIcon: Icon(LucideIcons.userCog, size: 18),

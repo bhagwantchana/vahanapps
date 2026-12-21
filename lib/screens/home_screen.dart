@@ -339,8 +339,17 @@ class _HomeScreenState extends State<HomeScreen> {
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
-          onPageStarted: (_) => setState(() => isLoading = true),
-          onPageFinished: (_) => setState(() => isLoading = false),
+          onPageStarted: (_) {
+            if (mounted) setState(() => isLoading = true);
+          },
+          onPageFinished: (_) {
+            if (mounted) setState(() => isLoading = false);
+          },
+          onWebResourceError: (error) {
+            if (mounted && error.isForMainFrame != false) {
+              setState(() => isLoading = false);
+            }
+          },
         ),
       );
 
@@ -1074,7 +1083,9 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: Colors.grey.shade100,
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.grey.shade100,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(

@@ -21,6 +21,8 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  bool _obscurePassword = true;
+
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<LoginProvider>(context);
@@ -101,12 +103,24 @@ class _LoginScreenState extends State<LoginScreen> {
                                     TextFormField(
                                       controller: provider.passwordController,
                                       validator: provider.validatePassword,
-                                      obscureText: true,
+                                      obscureText: _obscurePassword,
                                       decoration: InputDecoration(
                                         labelText: 'Password',
                                         prefixIcon: Icon(
                                           LucideIcons.lock,
                                           color: Colors.grey.shade600,
+                                        ),
+                                        suffixIcon: IconButton(
+                                          icon: Icon(
+                                            _obscurePassword
+                                                ? LucideIcons.eyeOff
+                                                : LucideIcons.eye,
+                                            size: 18,
+                                            color: Colors.grey.shade600,
+                                          ),
+                                          onPressed: () => setState(
+                                            () => _obscurePassword = !_obscurePassword,
+                                          ),
                                         ),
                                       ),
                                     ),

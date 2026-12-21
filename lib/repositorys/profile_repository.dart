@@ -60,10 +60,7 @@ class ProfileRepository {
       final response = await _networkApi.sendRequest.post(
         AppUrl.updateProfile,
         data: formData,
-        options: NetworkApi.buildOptions(
-          authToken: await _getToken(),
-          headers: <String, dynamic>{'Content-Type': 'multipart/form-data'},
-        ),
+        options: NetworkApi.buildOptions(authToken: await _getToken()),
       );
 
       final apiResponse = ApiResponse.fromResponse(response);
@@ -92,12 +89,7 @@ class ProfileRepository {
       final response = await _networkApi.sendRequest.post(
         AppUrl.changePassword,
         data: formData,
-        options: NetworkApi.buildOptions(
-          authToken: await _getToken(),
-          headers: <String, dynamic>{
-            'Content-Type': 'application/x-www-form-urlencoded',
-          },
-        ),
+        options: NetworkApi.buildOptions(authToken: await _getToken()),
       );
 
       final apiResponse = ApiResponse.fromResponse(response);

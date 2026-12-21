@@ -126,8 +126,17 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
-          onPageStarted: (_) => setState(() => isLoading = true),
-          onPageFinished: (_) => setState(() => isLoading = false),
+          onPageStarted: (_) {
+            if (mounted) setState(() => isLoading = true);
+          },
+          onPageFinished: (_) {
+            if (mounted) setState(() => isLoading = false);
+          },
+          onWebResourceError: (error) {
+            if (mounted && error.isForMainFrame != false) {
+              setState(() => isLoading = false);
+            }
+          },
         ),
       );
     _controller!.loadRequest(parsed);
@@ -3121,8 +3130,17 @@ class _VehicleLiveMapScreenState extends State<VehicleLiveMapScreen> {
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
-          onPageStarted: (_) => setState(() => _isLoading = true),
-          onPageFinished: (_) => setState(() => _isLoading = false),
+          onPageStarted: (_) {
+            if (mounted) setState(() => _isLoading = true);
+          },
+          onPageFinished: (_) {
+            if (mounted) setState(() => _isLoading = false);
+          },
+          onWebResourceError: (error) {
+            if (mounted && error.isForMainFrame != false) {
+              setState(() => _isLoading = false);
+            }
+          },
         ),
       )
       ..loadRequest(parsed);

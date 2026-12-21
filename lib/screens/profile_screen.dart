@@ -14,6 +14,7 @@ import 'package:fleet_monitor/screens/login_screen.dart';
 import 'package:fleet_monitor/services/local_notification.dart';
 import 'package:fleet_monitor/screens/web_page_screen.dart';
 import 'package:fleet_monitor/services/biometric_auth_service.dart';
+import 'package:fleet_monitor/services/force_update_service.dart';
 import 'package:fleet_monitor/services/voice_announcer.dart';
 import 'package:fleet_monitor/widgets/app_logo.dart';
 import 'package:fleet_monitor/widgets/custom_text.dart';
@@ -49,6 +50,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool _biometricBusy = false;
   bool _voiceAlerts = false; // opt-in — mirrors VoiceAnnouncer's default
   int? _deviceHealthNeeds; // null until the first fetch lands
+  String _appVersion = '';
 
   @override
   void initState() {
@@ -60,6 +62,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _loadBiometricState();
     _loadVoiceAlertsState();
     _loadDeviceHealthBadge();
+    _loadAppVersion();
+  }
+
+  Future<void> _loadAppVersion() async {
+    final version = await ForceUpdateService.currentVersion();
+    if (!mounted || version.isEmpty) return;
+    setState(() => _appVersion = version);
   }
 
   Future<void> _loadVoiceAlertsState() async {
@@ -390,13 +399,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   _buildAlertsTile(),
                   _buildVoiceAlertsTile(),
                   GapWidget(size: 16),
-                  Text(
-                    '${AppStrings.of(context).t('app_version')} 1.0.0',
-                    style: TextStyle(
-                      color: AppColors.grey.withValues(alpha: 0.5),
-                      fontSize: 12,
+                  if (_appVersion.isNotEmpty)
+                    Text(
+                      '${AppStrings.of(context).t('app_version')} $_appVersion',
+                      style: TextStyle(
+                        color: AppColors.grey.withValues(alpha: 0.6),
+                        fontSize: 12,
+                      ),
                     ),
-                  ),
                 ],
               ),
             );

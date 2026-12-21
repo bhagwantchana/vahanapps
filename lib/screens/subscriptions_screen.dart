@@ -260,7 +260,7 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                         child: vehicle.vehicleIconUrl.isNotEmpty
                             ? CachedNetworkImage(
                                 imageUrl: vehicle.vehicleIconUrl,
-                                errorWidget: (_, __, ___) =>
+                                errorWidget: (_, _, _) =>
                                     Icon(LucideIcons.car, size: 20, color: color),
                               )
                             : Icon(LucideIcons.car, size: 20, color: color),

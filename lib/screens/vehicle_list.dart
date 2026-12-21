@@ -126,7 +126,10 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
                 icon: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    const Icon(LucideIcons.bell, color: Color(0xFF1A1A1A)),
+                    Icon(
+                      LucideIcons.bell,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
                     if (alertCount > 0)
                       Positioned(
                         right: -4,
