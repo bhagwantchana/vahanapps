@@ -104,22 +104,24 @@ class _LiveAddressTextState extends State<LiveAddressText> {
     final seed = widget.initialAddress?.trim() ?? '';
     if (seed.isEmpty) return;
     if (widget.latitude == 0 && widget.longitude == 0) return;
-    _cache.putIfAbsent(_cacheKey(widget.latitude, widget.longitude), () => seed);
+    final key = _cacheKey(widget.latitude, widget.longitude);
+    _cache[key] = seed;
     _resolved = seed;
   }
 
   @override
   void didUpdateWidget(covariant LiveAddressText oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.latitude == widget.latitude &&
-        oldWidget.longitude == widget.longitude) {
-      return;
-    }
-    // Only look up again once the vehicle has actually left the bucket. A
-    // moving vehicle pushes new coordinates every few seconds and they nearly
-    // always land in the same ~110 m bucket.
-    if (_cacheKey(oldWidget.latitude, oldWidget.longitude) ==
-        _cacheKey(widget.latitude, widget.longitude)) {
+    final oldBucket = _cacheKey(oldWidget.latitude, oldWidget.longitude);
+    final newBucket = _cacheKey(widget.latitude, widget.longitude);
+    final oldSeed = oldWidget.initialAddress?.trim() ?? '';
+    final newSeed = widget.initialAddress?.trim() ?? '';
+
+    if (oldBucket == newBucket) {
+      if (newSeed.isNotEmpty && newSeed != oldSeed && newSeed != _resolved) {
+        _seedFromServer();
+        _notifyAddress();
+      }
       return;
     }
     // Deliberately NOT clearing _resolved: the previous street is still the

@@ -52,9 +52,14 @@ class BriefStopPin {
 
   String get dwellLabel {
     if (dwellSeconds < 60) return '${dwellSeconds}s';
+    if (dwellSeconds >= 3600) {
+      final h = dwellSeconds ~/ 3600;
+      final m = (dwellSeconds % 3600) ~/ 60;
+      return m > 0 ? '${h}h ${m}m' : '${h}h';
+    }
     final m = dwellSeconds ~/ 60;
     final s = dwellSeconds % 60;
-    return s > 0 ? '${m}m ${s}s' : '${m}m';
+    return (m < 5 && s > 0) ? '${m}m ${s}s' : '${m}m';
   }
 
   String get timeRangeLabel {
@@ -97,7 +102,7 @@ List<BriefStopPin> extractBriefStops(
   void flush() {
     if (firstTs == null || lastTs == null) return;
     final dur = lastTs.difference(firstTs).inSeconds;
-    if (dur >= minDwellSeconds && dur <= 3600) {
+    if (dur >= minDwellSeconds && dur <= 86400) {
       out.add(
         BriefStopPin(
           latitude: cLat,
@@ -167,11 +172,11 @@ List<BriefStopPin> extractBriefStops(
       }
     }
     if (!leftSpot) {
-      final combinedDur = prev.dwellSeconds + cur.dwellSeconds;
+      final combinedDur = (prev.dwellSeconds + cur.dwellSeconds).clamp(0, 86400);
       merged[merged.length - 1] = BriefStopPin(
         latitude: (prev.latitude + cur.latitude) / 2,
         longitude: (prev.longitude + cur.longitude) / 2,
-        dwellSeconds: combinedDur > 3600 ? 3600 : combinedDur,
+        dwellSeconds: combinedDur,
         startTime: prev.startTime,
         endTime: cur.endTime,
         pointIndex: prev.pointIndex,
@@ -241,4 +246,33 @@ List<BriefStopCluster> capBriefStopClusters(
   final top = ranked.take(maxClusters).toList()
     ..sort((a, b) => a.primary.pointIndex.compareTo(b.primary.pointIndex));
   return top;
+}
+
+/// Smart anti-clutter stop selector for map replay:
+/// starts at 2 min stops and steps up the threshold (5m -> 10m -> 20m -> top 6)
+/// automatically so long full-day routes stay crisp instead of drowning the map.
+List<BriefStopCluster> buildSmartReplayStops(
+  List<BriefStopPin> stops, {
+  int maxMarkers = 6,
+  double clusterRadiusMeters = 75,
+}) {
+  if (stops.isEmpty) return const <BriefStopCluster>[];
+  for (final minSec in const <int>[120, 300, 600, 1200]) {
+    final matching = stops.where((s) => s.dwellSeconds >= minSec).toList();
+    if (matching.isEmpty) continue;
+    final clustered = clusterBriefStops(
+      matching,
+      radiusMeters: clusterRadiusMeters,
+    );
+    if (clustered.length <= maxMarkers) {
+      return clustered;
+    }
+  }
+  final fallback = stops.where((s) => s.dwellSeconds >= 120).toList();
+  final source = fallback.isNotEmpty ? fallback : stops;
+  final clustered = clusterBriefStops(
+    source,
+    radiusMeters: clusterRadiusMeters,
+  );
+  return capBriefStopClusters(clustered, maxClusters: maxMarkers);
 }

@@ -486,44 +486,6 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
                           Container(width: 6, height: 6, decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle)),
                           const SizedBox(width: 6),
                           Text(_localizedStatus(strings, vehicle.statusLabel), style: TextStyle(color: statusColor, fontWeight: FontWeight.w800, fontSize: 11)),
-                          const SizedBox(width: 10),
-                          // GSM signal mini-bars (0-4). Lets operators spot
-                          // weak-connectivity devices at a glance in the
-                          // fleet list without drilling into each one.
-                          Icon(
-                            vehicle.gsmSignal >= 1
-                                ? LucideIcons.wifi
-                                : LucideIcons.wifiOff,
-                            size: 12,
-                            color: vehicle.gsmSignal >= 3
-                                ? Colors.green
-                                : (vehicle.gsmSignal >= 2
-                                    ? Colors.orange
-                                    : Colors.red.shade400),
-                          ),
-                          const SizedBox(width: 6),
-                          // GPS lock dot — green if 5+ sats (solid), orange
-                          // if 3-4 (weak), red/grey if < 3.
-                          Icon(
-                            LucideIcons.satellite,
-                            size: 11,
-                            color: vehicle.satellites >= 5
-                                ? Colors.green
-                                : (vehicle.satellites >= 3
-                                    ? Colors.orange
-                                    : Colors.grey.shade400),
-                          ),
-                          if (vehicle.satellites > 0) ...<Widget>[
-                            const SizedBox(width: 2),
-                            Text(
-                              '${vehicle.satellites}',
-                              style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.grey.shade600,
-                              ),
-                            ),
-                          ],
                         ],
                       ),
                     ),

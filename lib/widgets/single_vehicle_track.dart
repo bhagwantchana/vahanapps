@@ -1,20 +1,18 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:fleet_monitor/constant/app_theme.dart';
 import 'package:fleet_monitor/constant/preferences.dart';
 import 'package:fleet_monitor/constant/preferences_key.dart';
 import 'package:fleet_monitor/cubits/single_track_cubit/single_track_cubit.dart';
 import 'package:fleet_monitor/cubits/single_track_cubit/single_track_state.dart';
 import 'package:fleet_monitor/cubits/vehicles_cubit/vehicle_cubit.dart';
-import 'package:fleet_monitor/models/driver_record_model.dart';
 import 'package:fleet_monitor/models/route_stop_model.dart';
 import 'package:fleet_monitor/models/vehicle_record.dart';
 import 'package:fleet_monitor/models/vehicle_settings_model.dart';
-import 'package:fleet_monitor/repositorys/driver_repository.dart';
 import 'package:fleet_monitor/repositorys/single_track_repository.dart';
 import 'package:fleet_monitor/screens/document_vault_screen.dart';
-import 'package:fleet_monitor/screens/driver_sessions_screen.dart';
 import 'package:fleet_monitor/screens/driving_score_screen.dart';
 import 'package:fleet_monitor/screens/nearby_pois_screen.dart';
 import 'package:fleet_monitor/screens/position_certificate_screen.dart';
@@ -95,13 +93,10 @@ class VehicleDetailScreen extends StatefulWidget {
 }
 
 class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
-
-  final DriverRepository _driverRepository = DriverRepository();
   final SingleTrackRepository _trackRepository = SingleTrackRepository();
 
   WebViewController? _controller;
   bool isLoading = true;
-  bool _isSessionBusy = false;
   // Vehicle whose map URL is currently loaded in the inline WebView. We key the
   // (re)load on the VEHICLE, not the URL string: the server's tracking_url
   // embeds a random-IV-encrypted IMEI, so it differs on EVERY API/poll response
@@ -109,7 +104,6 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   // ~5 s poll (spinner + map re-init = the "map keeps refreshing" report). The
   // webmap stays live on its own internal SSE, so it only needs loading once.
   int _loadedVehicleId = -1;
-  List<DriverRecordModel> _availableDrivers = <DriverRecordModel>[];
   Future<List<SpeedPoint>>? _routeTrailFuture;
   int _routeTrailVehicleId = 0;
   int _routeTrailMinutes = 0;
@@ -166,36 +160,6 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
           historyUrl: vehicle.historyUrl,
           mobileMapMode: 'native',
         );
-  }
-
-  Future<List<DriverRecordModel>> _getVehicleDrivers(
-    VehicleRecord vehicle,
-  ) async {
-    if (_availableDrivers.isEmpty) {
-      _availableDrivers = await _driverRepository.fetchDrivers();
-    }
-
-    if (vehicle.vendorId <= 0) {
-      return _availableDrivers;
-    }
-
-    final scopedDrivers = _availableDrivers
-        .where(
-          (driver) =>
-              driver.vendorId == 0 || driver.vendorId == vehicle.vendorId,
-        )
-        .toList();
-
-    return scopedDrivers.isNotEmpty ? scopedDrivers : _availableDrivers;
-  }
-
-  Future<void> _refreshVehicleState(VehicleRecord vehicle) async {
-    // Cache cubits before await so context isn't read after a possible unmount.
-    final trackCubit = context.read<SingleTrackCubit>();
-    final vehicleCubit = context.read<VehicleCubit>();
-    await trackCubit.fetchVehicleTrack(vehicle.imei);
-    await vehicleCubit.fetchVehicles();
-    _routeTrailFuture = null;
   }
 
   int _trailWindowMinutes(VehicleSettingsModel settings) {
@@ -523,33 +487,6 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     );
   }
 
-  Future<void> _toggleGuardMode(VehicleRecord vehicle) async {
-    final current = _resolveSettings(vehicle);
-    final nextGuardState = current.guardActive == 1 ? 0 : 1;
-    final settings = current.copyWith(
-      guardActive: nextGuardState,
-      parkingGuard: nextGuardState,
-    );
-    final saved = await context.read<SingleTrackCubit>().updateVehicleSettings(
-      vehicle: vehicle,
-      settings: settings,
-    );
-    if (!mounted) {
-      return;
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          saved
-              ? nextGuardState == 1
-                    ? 'Parking guard enabled'
-                    : 'Parking guard disabled'
-              : 'Unable to update parking guard',
-        ),
-      ),
-    );
-  }
-
   Future<void> _sendEngineCommand(VehicleRecord vehicle, String action) async {
     final commandLabel = action == 'immobilize'
         ? 'Engine Stop'
@@ -613,13 +550,16 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     }
   }
 
-  Future<void> _openHistory(VehicleRecord vehicle) async {
-    // In-app trip playback (defaults to TODAY; the screen has its own date /
-    // range picker). Replaces the old external-browser history URL.
+  Future<void> _openHistory(VehicleRecord vehicle, {bool autoPlay = false}) async {
+    // In-app trip playback on Google Maps (defaults to TODAY; the screen has
+    // its own date / range picker).
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (_) => TripReplayScreen(initialVehicle: vehicle),
+        builder: (_) => TripReplayScreen(
+          initialVehicle: vehicle,
+          autoPlay: autoPlay,
+        ),
       ),
     );
   }
@@ -1058,373 +998,6 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     );
   }
 
-  Future<void> _openDriverSessions(VehicleRecord vehicle) async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => DriverSessionsScreen(
-          vehicleId: vehicle.id,
-          title: '${vehicle.displayName} Sessions',
-        ),
-      ),
-    );
-    await _refreshVehicleState(vehicle);
-  }
-
-  Future<void> _endActiveDriverSession(VehicleRecord vehicle) async {
-    final activeDriver = vehicle.activeDriver;
-    if (activeDriver == null || !activeDriver.isActive || _isSessionBusy) {
-      return;
-    }
-
-    // Ask before ending — this is irreversible from the app side (the driver
-    // would have to be re-checked-in afterwards), so we don't want a stray
-    // tap to drop an active driver mid-trip.
-    final driverName = activeDriver.name.trim().isNotEmpty
-        ? activeDriver.name
-        : 'this driver';
-    final shouldProceed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text(
-          'End Driver Session',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        content: Text(
-          'End the active session for $driverName on ${vehicle.name}? '
-          'You can start a new session at any time.',
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(AppStrings.of(context).t('cancel')),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.red),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text(
-              'End Session',
-              style: TextStyle(color: Colors.white),
-            ),
-          ),
-        ],
-      ),
-    );
-
-    if (shouldProceed != true || !mounted) {
-      return;
-    }
-
-    setState(() => _isSessionBusy = true);
-    try {
-      final message = await _driverRepository.endDriverSession(
-        sessionId: activeDriver.sessionId > 0 ? activeDriver.sessionId : null,
-        vehicleId: vehicle.id,
-        imei: vehicle.imei,
-      );
-      if (!mounted) {
-        return;
-      }
-      await _refreshVehicleState(vehicle);
-      // _refreshVehicleState is async — re-verify we're still alive
-      // before reaching for ScaffoldMessenger via context.
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(error.toString().replaceFirst('Exception: ', '')),
-          backgroundColor: AppColors.red,
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _isSessionBusy = false);
-      }
-    }
-  }
-
-  Future<void> _showDriverSessionSheet(VehicleRecord vehicle) async {
-    List<DriverRecordModel> drivers = <DriverRecordModel>[];
-
-    try {
-      drivers = await _getVehicleDrivers(vehicle);
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(error.toString().replaceFirst('Exception: ', '')),
-          backgroundColor: AppColors.red,
-        ),
-      );
-      return;
-    }
-
-    if (!mounted) {
-      return;
-    }
-
-    final identifierController = TextEditingController();
-    final pinController = TextEditingController();
-    final sessionCodeController = TextEditingController();
-    final notesController = TextEditingController();
-    final rootContext = context;
-    int? selectedDriverId = drivers.isNotEmpty ? drivers.first.id : null;
-    String identificationMethod = 'manual';
-    bool assignToVehicle = false;
-    bool isSubmitting = false;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (modalContext) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            final hasSelection =
-                (selectedDriverId != null && selectedDriverId! > 0) ||
-                identifierController.text.trim().isNotEmpty;
-
-            return Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.of(modalContext).viewInsets.bottom,
-              ),
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).cardColor,
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(24),
-                    topRight: Radius.circular(24),
-                  ),
-                ),
-                child: SafeArea(
-                  top: false,
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        const Text(
-                          'Start Driver Session',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.primaryBlue,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        vehicle.displayName,
-                        style: TextStyle(
-                          color: Colors.grey.shade600,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      if (drivers.isNotEmpty)
-                        DropdownButtonFormField<int>(
-                          initialValue: selectedDriverId,
-                          decoration: InputDecoration(
-                            labelText: AppStrings.of(context).t('label_select_driver'),
-                          ),
-                          items: drivers
-                              .map(
-                                (driver) => DropdownMenuItem<int>(
-                                  value: driver.id,
-                                  child: Text(driver.displayLabel),
-                                ),
-                              )
-                              .toList(),
-                          onChanged: (value) {
-                            setModalState(() => selectedDriverId = value);
-                          },
-                        ),
-                      if (drivers.isNotEmpty) const SizedBox(height: 14),
-                      TextFormField(
-                        controller: identifierController,
-                        decoration: const InputDecoration(
-                          labelText: 'Driver Code / Phone (optional)',
-                          helperText:
-                              'Use this if you want to start by identifier instead',
-                        ),
-                        onChanged: (_) => setModalState(() {}),
-                      ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: pinController,
-                        decoration: const InputDecoration(
-                          labelText: 'Driver PIN (if required)',
-                        ),
-                        obscureText: true,
-                      ),
-                      const SizedBox(height: 14),
-                      DropdownButtonFormField<String>(
-                        initialValue: identificationMethod,
-                        decoration: const InputDecoration(
-                          labelText: 'Identification Method',
-                        ),
-                        items: const <DropdownMenuItem<String>>[
-                          DropdownMenuItem(
-                            value: 'manual',
-                            child: Text('Manual'),
-                          ),
-                          DropdownMenuItem(value: 'pin', child: Text('PIN')),
-                          DropdownMenuItem(value: 'qr', child: Text('QR')),
-                          DropdownMenuItem(
-                            value: 'nfc',
-                            child: Text('NFC / RFID'),
-                          ),
-                          DropdownMenuItem(value: 'api', child: Text('API')),
-                        ],
-                        onChanged: (value) {
-                          setModalState(
-                            () => identificationMethod = value ?? 'manual',
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: sessionCodeController,
-                        decoration: const InputDecoration(
-                          labelText: 'Session Code (optional)',
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: notesController,
-                        maxLines: 3,
-                        decoration: InputDecoration(
-                          labelText: AppStrings.of(context).t('label_notes_opt'),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      SwitchListTile(
-                        value: assignToVehicle,
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'Assign selected driver to this vehicle',
-                        ),
-                        subtitle: const Text(
-                          'Updates the default driver mapping too',
-                        ),
-                        onChanged: selectedDriverId != null
-                            ? (value) =>
-                                  setModalState(() => assignToVehicle = value)
-                            : null,
-                      ),
-                      const SizedBox(height: 16),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          onPressed: !hasSelection || isSubmitting
-                              ? null
-                              : () async {
-                                  setModalState(() => isSubmitting = true);
-                                  try {
-                                    final message = await _driverRepository
-                                        .startDriverSession(
-                                          vehicleId: vehicle.id,
-                                          driverId: selectedDriverId,
-                                          driverIdentifier: identifierController
-                                              .text
-                                              .trim(),
-                                          driverPin: pinController.text.trim(),
-                                          identificationMethod:
-                                              identificationMethod,
-                                          sessionCode: sessionCodeController
-                                              .text
-                                              .trim(),
-                                          notes: notesController.text.trim(),
-                                        );
-
-                                    if (assignToVehicle &&
-                                        selectedDriverId != null) {
-                                      await _driverRepository.assignDriver(
-                                        driverId: selectedDriverId!,
-                                        vehicleId: vehicle.id,
-                                      );
-                                    }
-
-                                    // Two contexts in play here: the outer
-                                    // State's mounted (this), the modal's
-                                    // own context, and the parent screen's
-                                    // rootContext. The modal can be torn
-                                    // down independently of the state if
-                                    // the user swipes it away mid-await,
-                                    // so each context needs its own check
-                                    // before we touch it.
-                                    if (!mounted) {
-                                      return;
-                                    }
-                                    if (modalContext.mounted) {
-                                      Navigator.pop(modalContext);
-                                    }
-                                    await _refreshVehicleState(vehicle);
-                                    if (!rootContext.mounted) {
-                                      return;
-                                    }
-                                    ScaffoldMessenger.of(
-                                      rootContext,
-                                    ).showSnackBar(
-                                      SnackBar(content: Text(message)),
-                                    );
-                                  } catch (error) {
-                                    if (!context.mounted) {
-                                      return;
-                                    }
-                                    ScaffoldMessenger.of(
-                                      rootContext,
-                                    ).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          error.toString().replaceFirst(
-                                            'Exception: ',
-                                            '',
-                                          ),
-                                        ),
-                                        backgroundColor: AppColors.red,
-                                      ),
-                                    );
-                                  } finally {
-                                    if (context.mounted) {
-                                      setModalState(() => isSubmitting = false);
-                                    }
-                                  }
-                                },
-                          icon: isSubmitting
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : Icon(LucideIcons.playCircle),
-                          label: Text(
-                            isSubmitting ? 'Starting...' : 'Start Session',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
   void _showFullAddressModal(VehicleRecord vehicle) {
     showModalBottomSheet<void>(
       context: context,
@@ -1781,502 +1354,16 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
-                          // Persistent address card — sits DIRECTLY below the
-                        // map (first child of the scroll area) so the user
-                        // sees the resolved street address without having
-                        // to scroll past metrics.
-                        Container(
-                          padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).cardColor,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: AppTheme.primaryBlue.withValues(alpha: 0.08),
-                              width: 1,
-                            ),
-                            boxShadow: <BoxShadow>[
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.04),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              // Vehicle Header: Avatar + Display Name + Expiry (with days left in brackets)
-                              Row(
-                                children: <Widget>[
-                                  CircleAvatar(
-                                    radius: 24,
-                                    backgroundColor: _statusColorFor(vehicle)
-                                        .withValues(alpha: 0.12),
-                                    child: Icon(
-                                      LucideIcons.car,
-                                      size: 24,
-                                      color: _statusColorFor(vehicle),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: <Widget>[
-                                        Text(
-                                          vehicle.displayName,
-                                          style: const TextStyle(
-                                            fontSize: 17,
-                                            fontWeight: FontWeight.w800,
-                                            color: AppTheme.primaryBlue,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          'Plan expiry: ${_formatExpiryDateOnly(vehicle)}',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: vehicle.isExpired
-                                                ? Colors.red.shade600
-                                                : Colors.grey.shade600,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        if (vehicle.expiryBadgeLabel.isNotEmpty) ...[
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            '(${vehicle.expiryBadgeLabel})',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                              color: vehicle.isExpired
-                                                  ? Colors.red.shade600
-                                                  : (vehicle.isExpiringSoon
-                                                      ? Colors.orange.shade700
-                                                      : Colors.grey.shade600),
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (vehicle.hasLiveLocation) ...<Widget>[
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 12,
-                                  ),
-                                  child: Divider(
-                                    height: 1,
-                                    thickness: 1,
-                                    color: Theme.of(context)
-                                        .dividerColor
-                                        .withValues(alpha: 0.4),
-                                  ),
-                                ),
-                                Row(
-                                  children: <Widget>[
-                                    Container(
-                                      padding: const EdgeInsets.all(6),
-                                      decoration: BoxDecoration(
-                                        color: AppTheme.primaryBlue
-                                            .withValues(alpha: 0.10),
-                                        borderRadius:
-                                            BorderRadius.circular(8),
-                                      ),
-                                      child: const Icon(
-                                        LucideIcons.mapPin,
-                                        size: 14,
-                                        color: AppTheme.primaryBlue,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    const Text(
-                                      'CURRENT LOCATION',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w900,
-                                        letterSpacing: 0.6,
-                                        color: AppTheme.primaryBlue,
-                                      ),
-                                    ),
-                                    const Spacer(),
-                                    GestureDetector(
-                                      onTap: () => _copyAddress(vehicle),
-                                      child: Container(
-                                        padding: const EdgeInsets.all(6),
-                                        decoration: BoxDecoration(
-                                          color: AppTheme.primaryBlue
-                                              .withValues(alpha: 0.08),
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                        ),
-                                        child: const Icon(
-                                          LucideIcons.copy,
-                                          size: 14,
-                                          color: AppTheme.primaryBlue,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    GestureDetector(
-                                      onTap: () => _shareAddress(vehicle),
-                                      child: Container(
-                                        padding: const EdgeInsets.all(6),
-                                        decoration: BoxDecoration(
-                                          color: AppTheme.primaryBlue
-                                              .withValues(alpha: 0.08),
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                        ),
-                                        child: const Icon(
-                                          LucideIcons.share2,
-                                          size: 14,
-                                          color: AppTheme.primaryBlue,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    GestureDetector(
-                                      onTap: () =>
-                                          _showFullAddressModal(vehicle),
-                                      child: Container(
-                                        padding: const EdgeInsets.all(6),
-                                        decoration: BoxDecoration(
-                                          color: AppTheme.primaryBlue
-                                              .withValues(alpha: 0.08),
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                        ),
-                                        child: const Icon(
-                                          LucideIcons.maximize2,
-                                          size: 14,
-                                          color: AppTheme.primaryBlue,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                LiveAddressText(
-                                  latitude: vehicle.latitude,
-                                  longitude: vehicle.longitude,
-                                  initialAddress: vehicle.cachedAddress,
-                                  style: TextStyle(
-                                    color:
-                                        Theme.of(context).colorScheme.onSurface,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13,
-                                    height: 1.35,
-                                  ),
-                                  maxLines: 3,
-                                ),
-                                const SizedBox(height: 10),
-                                Row(
-                                  children: <Widget>[
-                                    Icon(
-                                      LucideIcons.clock,
-                                      size: 13,
-                                      color: Colors.grey.shade500,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: Text(
-                                        // Relative, from the epoch — never the
-                                        // raw server date, which read in the
-                                        // server's zone on the customer's phone.
-                                        'Last updated: ${vehicle.lastUpdateLabel}',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color: Colors.grey.shade600,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 3,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: _statusColorFor(vehicle)
-                                            .withValues(alpha: 0.12),
-                                        borderRadius:
-                                            BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
-                                        vehicle.statusLabel.toUpperCase(),
-                                        style: TextStyle(
-                                          fontSize: 9,
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: 0.4,
-                                          color: _statusColorFor(vehicle),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
+                        // Polished Vehicle Summary & Address card matching the
+                        // telemetry and controls cards directly beneath it.
+                        _buildVehicleSummaryCard(vehicle),
+                        const SizedBox(height: 14),
                         // "My Stop" + ETA — renders nothing until the school
                         // has defined stops for this route.
                         _buildMyStopCard(vehicle),
-                        Row(
-                          children: [
-                            Expanded(child: _buildMetricBox(LucideIcons.gauge, '${vehicle.speed.round()}', 'km/h', 'Speed', Colors.green)),
-                            const SizedBox(width: 8),
-                            Expanded(child: _buildMetricBox(LucideIcons.battery, '${vehicle.battery}', '%', 'Battery', Colors.blue)),
-                            const SizedBox(width: 8),
-                            Expanded(child: _buildMetricBox(LucideIcons.power, vehicle.engineOn ? 'ON' : 'OFF', '', 'Engine', vehicle.engineOn ? Colors.green : Colors.red)),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(child: _buildMetricBox(LucideIcons.navigation, vehicle.todayKm.toStringAsFixed(1), 'km', AppStrings.of(context).t('today_km_label'), AppTheme.primaryBlue)),
-                            const SizedBox(width: 8),
-                            Expanded(child: _buildMetricBox(LucideIcons.history, '${vehicle.lastSpeed.round()}', 'km/h', AppStrings.of(context).t('last_speed_label'), Colors.teal)),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(child: _buildMetricBox(LucideIcons.bell, settings.notificationEnabled == 1 ? 'ON' : 'OFF', '', 'Alerts', settings.notificationEnabled == 1 ? Colors.green : Colors.grey)),
-                            const SizedBox(width: 8),
-                            Expanded(child: _buildMetricBox(LucideIcons.shieldCheck, settings.guardActive == 1 ? 'ON' : 'OFF', '', 'Guard', settings.guardActive == 1 ? Colors.orange : Colors.grey)),
-                            const SizedBox(width: 8),
-                            Expanded(child: _buildMetricBox(LucideIcons.mapPin, vehicle.hasLiveLocation ? 'LIVE' : 'FIX', '', 'GPS', vehicle.hasLiveLocation ? Colors.green : Colors.red)),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        // Protocol-level live data surfaced from the device
-                        // heartbeat: GSM signal (0-4), GPS satellites locked
-                        // (typically 4-12 at a solid fix), and total
-                        // odometer. These were captured in
-                        // tbl_device_last_location but invisible in the app
-                        // — operators were guessing why "no live update"
-                        // was happening (weak cell? no GPS lock?). Now
-                        // diagnostic at a glance.
-                        Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: _buildMetricBox(
-                                LucideIcons.wifi,
-                                _gsmBarsLabel(vehicle.gsmSignal),
-                                '/4',
-                                'Signal',
-                                _gsmColor(vehicle.gsmSignal),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: _buildMetricBox(
-                                LucideIcons.satellite,
-                                vehicle.satellites > 0
-                                    ? '${vehicle.satellites}'
-                                    : '—',
-                                'sats',
-                                'GPS Lock',
-                                vehicle.satellites >= 5
-                                    ? Colors.green
-                                    : (vehicle.satellites >= 3
-                                        ? Colors.orange
-                                        : Colors.red),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: _buildMetricBox(
-                                LucideIcons.activity,
-                                vehicle.currentOdometer > 0
-                                    ? vehicle.currentOdometer
-                                        .toStringAsFixed(0)
-                                    : '0',
-                                'km',
-                                'Odometer',
-                                Colors.purple,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        _buildVehicleMetaCard(vehicle),
-                        const SizedBox(height: 16),
-                        _buildDriverCard(vehicle),
-                        const SizedBox(height: 20),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          children: [
-                            if (settings.allowNotifications == 1)
-                              _buildFixedActionButton(
-                                icon: settings.notificationEnabled == 1
-                                    ? LucideIcons.bell
-                                    : LucideIcons.bellOff,
-                                label: settings.notificationEnabled == 1
-                                    ? 'Alerts On'
-                                    : 'Alerts Off',
-                                color: settings.notificationEnabled == 1
-                                    ? AppTheme.primaryGreen
-                                    : Colors.red,
-                                onTap: () => _toggleNotifications(vehicle),
-                              ),
-                            if (settings.allowParkingGuard == 1)
-                              _buildFixedActionButton(
-                                icon: settings.guardActive == 1
-                                    ? LucideIcons.shieldAlert
-                                    : LucideIcons.shield,
-                                label: settings.guardActive == 1
-                                    ? 'Guard On'
-                                    : 'Guard Off',
-                                color: settings.guardActive == 1
-                                    ? Colors.orange
-                                    : AppTheme.primaryBlue,
-                                onTap: () => _toggleGuardMode(vehicle),
-                              ),
-                            if (settings.allowEngineControl == 1 &&
-                                settings.engineCutoff == 1)
-                              _buildFixedActionButton(
-                                icon: vehicle.isImmobilized
-                                    ? LucideIcons.unlock
-                                    : LucideIcons.lock,
-                                label: vehicle.isImmobilized
-                                    ? 'Engine Start'
-                                    : 'Engine Stop',
-                                color: vehicle.isImmobilized
-                                    ? AppTheme.primaryGreen
-                                    : Colors.red,
-                                onTap: vehicle.isImmobilizerBusy
-                                    ? null
-                                    : () => _sendEngineCommand(
-                                        vehicle,
-                                        vehicle.isImmobilized
-                                            ? 'restore'
-                                            : 'immobilize',
-                                      ),
-                              ),
-                            if (settings.allowEngineControl == 1 &&
-                                settings.engineCutoff == 1)
-                              _buildFixedActionButton(
-                                icon: LucideIcons.info,
-                                label: vehicle.isImmobilizerBusy
-                                    ? 'Pending'
-                                    : vehicle.immobilizerState
-                                          .split('_')[0]
-                                          .toUpperCase(),
-                                color: vehicle.isImmobilizerBusy
-                                    ? Colors.orange
-                                    : AppTheme.primaryBlue,
-                                onTap: null,
-                              ),
-                            if (settings.allowHistory == 1)
-                              _buildFixedActionButton(
-                                icon: LucideIcons.history,
-                                label: 'History',
-                                color: AppTheme.primaryBlue,
-                                onTap: () => _openHistory(vehicle),
-                              ),
-                            // The day's story lives behind a button now, not
-                            // inline - the owner's call: the card ate half a
-                            // screen on the detail page. Hidden entirely on a
-                            // day with nothing to tell.
-                            if (_timeline.isNotEmpty)
-                              _buildFixedActionButton(
-                                icon: LucideIcons.calendarClock,
-                                label: AppStrings.of(context).t('today_journey'),
-                                color: AppTheme.primaryBlue,
-                                onTap: () => _openTodaySheet(vehicle),
-                              ),
-                            // Sits beside History on purpose: both answer
-                            // "what happened earlier", but this one answers it
-                            // for a single moment, in a form you can hand to
-                            // an insurer or the police.
-                            if (settings.allowHistory == 1)
-                              _buildFixedActionButton(
-                                icon: LucideIcons.fileSearch,
-                                label: 'Where was it?',
-                                color: AppTheme.primaryBlue,
-                                onTap: () => _openPositionCertificate(vehicle),
-                              ),
-                            // The share that markets itself: whoever opens
-                            // the link watches this bus in a plain browser,
-                            // VahanConnect branding and all — no app, no
-                            // login, and the link dies on its own.
-                            _buildFixedActionButton(
-                              icon: LucideIcons.share2,
-                              label: 'Share Live',
-                              color: AppTheme.primaryBlue,
-                              onTap: () => _shareLiveLink(vehicle),
-                            ),
-                            _buildFixedActionButton(
-                              icon: LucideIcons.navigation,
-                              label: 'Find Car',
-                              color: AppTheme.primaryBlue,
-                              onTap: () => _findMyCar(vehicle),
-                            ),
-                            // Voice monitor: dial the device's OWN SIM. Shown
-                            // only when the tracker is flagged audio-capable
-                            // (tbl_device.is_call_device, set per device from
-                            // superadmin) AND a real number is on file. Most
-                            // units have no microphone, and a call button on
-                            // one of those dials a data SIM and rings nothing.
-                            if (settings.canCallVehicle)
-                              _buildFixedActionButton(
-                                icon: LucideIcons.phoneCall,
-                                label: 'Call Vehicle',
-                                color: AppTheme.primaryBlue,
-                                onTap: () => _callVehicle(vehicle, settings),
-                              ),
-                            _buildFixedActionButton(
-                              icon: LucideIcons.fuel,
-                              label: 'Nearby',
-                              color: AppTheme.primaryGreen,
-                              onTap: () => _openNearbyPois(vehicle),
-                            ),
-                            _buildFixedActionButton(
-                              icon: LucideIcons.gauge,
-                              label: 'Score',
-                              color: AppTheme.primaryGreen,
-                              onTap: () => Navigator.push(
-                                context,
-                                MaterialPageRoute<void>(
-                                  builder: (_) =>
-                                      DrivingScoreScreen(vehicle: vehicle),
-                                ),
-                              ),
-                            ),
-                            if (settings.allowConfig == 1)
-                              _buildFixedActionButton(
-                                icon: LucideIcons.settings,
-                                label: 'Config',
-                                color: Colors.grey.shade700,
-                                onTap: () => _showConfigModal(vehicle),
-                              ),
-                            if (settings.allowDriverSessions == 1)
-                              _buildFixedActionButton(
-                                icon: LucideIcons.badgeCheck,
-                                label: 'Driver',
-                                color: AppTheme.primaryBlue,
-                                onTap: _isSessionBusy
-                                    ? null
-                                    : () =>
-                                          _showDriverSessionSheet(vehicle),
-                              ),
-                            if (settings.allowDocuments == 1)
-                              _buildFixedActionButton(
-                                icon: LucideIcons.folderOpen,
-                                label: 'Documents',
-                                color: Colors.deepPurple,
-                                onTap: () => _openDocuments(vehicle),
-                              ),
-                          ],
-                        ),
+                        _buildTelemetryCard(vehicle),
+                        const SizedBox(height: 14),
+                        _buildQuickActionsSection(vehicle, settings),
                         if (state is SingleTrackErrorState) ...<Widget>[
                           const SizedBox(height: 14),
                           Text(
@@ -2287,7 +1374,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                             ),
                           ),
                         ],
-                        const SizedBox(height: 40),
+                        const SizedBox(height: 28),
                       ],
                     ),
                     ),
@@ -2537,266 +1624,703 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     }
   }
 
-  Widget _buildDriverCard(VehicleRecord vehicle) {
-    final activeDriver = vehicle.activeDriver;
-    final hasActiveDriver = activeDriver?.isActive == true;
+  Widget _buildVehicleSummaryCard(VehicleRecord vehicle) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final statusColor = _statusColorFor(vehicle);
+    final expiryColor = vehicle.isExpired
+        ? Colors.red.shade600
+        : (vehicle.isExpiringSoon
+            ? Colors.orange.shade700
+            : Colors.grey.shade600);
+    final subtitle = vehicle.name.trim().isNotEmpty &&
+            vehicle.name.trim() != vehicle.displayName.trim()
+        ? vehicle.name.trim()
+        : vehicle.typeName.trim();
+
+    Widget actionPill(IconData icon, VoidCallback onTap) => Material(
+      color: AppTheme.primaryBlue.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(9),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(9),
+        child: Padding(
+          padding: const EdgeInsets.all(6.5),
+          child: Icon(icon, size: 14, color: AppTheme.primaryBlue),
+        ),
+      ),
+    );
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isDark ? Colors.white10 : const Color(0xFFEDF1F7),
+          width: 1,
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Container(
-                padding: const EdgeInsets.all(10),
+                width: 52,
+                height: 52,
+                padding: const EdgeInsets.all(5),
                 decoration: BoxDecoration(
-                  color: AppTheme.primaryBlue.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(12),
+                  color: statusColor.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: statusColor.withValues(alpha: 0.18),
+                    width: 1,
+                  ),
                 ),
-                child: const Icon(
-                  Icons.badge_outlined,
-                  color: AppTheme.primaryBlue,
-                ),
+                child: _buildHeaderVehicleIcon(vehicle),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    const Text(
-                      'Driver ID',
-                      style: TextStyle(
-                        color: AppTheme.primaryBlue,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 16,
-                      ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            vehicle.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -0.2,
+                              color: Theme.of(context).colorScheme.onSurface,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: statusColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: statusColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                vehicle.statusLabel.toUpperCase(),
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 0.4,
+                                  color: statusColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      hasActiveDriver
-                          ? activeDriver!.displayName
-                          : 'No active driver session for this vehicle',
-                      style: TextStyle(
-                        color: Colors.grey.shade700,
-                        fontWeight: FontWeight.w600,
+                    if (subtitle.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: expiryColor.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(LucideIcons.calendar, size: 11, color: expiryColor),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              'Plan expiry: ${_formatExpiryDateOnly(vehicle)}'
+                              '${vehicle.expiryBadgeLabel.isNotEmpty ? ' · ${vehicle.expiryBadgeLabel}' : ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: expiryColor,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: (hasActiveDriver ? AppColors.green : AppColors.orange)
-                      .withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  hasActiveDriver ? 'ACTIVE' : 'PENDING',
-                  style: TextStyle(
-                    color: hasActiveDriver ? AppColors.green : AppColors.orange,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 11,
-                  ),
-                ),
-              ),
             ],
           ),
-          if (hasActiveDriver) ...<Widget>[
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: <Widget>[
-                _driverChip(
-                  icon: LucideIcons.scanLine,
-                  label: activeDriver!.identificationMethod.isNotEmpty
-                      ? activeDriver.identificationMethod.toUpperCase()
-                      : 'MANUAL',
+          if (vehicle.hasLiveLocation) ...<Widget>[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.04)
+                    : const Color(0xFFF6F9FE),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: AppTheme.primaryBlue.withValues(alpha: 0.10),
+                  width: 1,
                 ),
-                _driverChip(
-                  icon: LucideIcons.hash,
-                  label: activeDriver.driverCode.isNotEmpty
-                      ? activeDriver.driverCode
-                      : 'No code',
-                ),
-                _driverChip(
-                  icon: LucideIcons.clock3,
-                  label: _formatUpdatedAt(activeDriver.identifiedAt),
-                ),
-              ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Icon(
+                        LucideIcons.mapPin,
+                        size: 13.5,
+                        color: AppTheme.primaryBlue,
+                      ),
+                      const SizedBox(width: 6),
+                      const Text(
+                        'CURRENT LOCATION',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.7,
+                          color: AppTheme.primaryBlue,
+                        ),
+                      ),
+                      const Spacer(),
+                      actionPill(LucideIcons.copy, () => _copyAddress(vehicle)),
+                      const SizedBox(width: 6),
+                      actionPill(LucideIcons.share2, () => _shareAddress(vehicle)),
+                      const SizedBox(width: 6),
+                      actionPill(
+                        LucideIcons.maximize2,
+                        () => _showFullAddressModal(vehicle),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  LiveAddressText(
+                    latitude: vehicle.latitude,
+                    longitude: vehicle.longitude,
+                    initialAddress: vehicle.cachedAddress,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurface,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                      height: 1.38,
+                    ),
+                    maxLines: 3,
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: <Widget>[
+                      Icon(
+                        LucideIcons.clock3,
+                        size: 12,
+                        color: Colors.grey.shade500,
+                      ),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          'Updated ${vehicle.lastUpdateLabel}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
-          const SizedBox(height: 14),
-          Row(
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTelemetryCard(VehicleRecord vehicle) {
+    final strings = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dividerColor = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : const Color(0xFFE8EEF5);
+    final speedColor =
+        vehicle.isMoving ? AppTheme.primaryGreen : AppTheme.primaryBlue;
+    final engineColor =
+        vehicle.engineOn ? AppTheme.primaryGreen : Colors.red;
+    final batteryColor =
+        (vehicle.battery > 0 && vehicle.battery < 20) ? Colors.red : Colors.blue;
+    final batteryValue = vehicle.battery > 0
+        ? '${vehicle.battery}%'
+        : (vehicle.showBatteryVoltage == 1 && vehicle.batteryVoltage > 0
+            ? '${vehicle.batteryVoltage.toStringAsFixed(1)} V'
+            : '--');
+
+    Widget primaryStat({
+      required IconData icon,
+      required Color color,
+      required String label,
+      required String value,
+      String unit = '',
+      bool pill = false,
+    }) {
+      return Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 38),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 8,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(icon, size: 13, color: color),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade600,
+                      ),
                     ),
-                    visualDensity: VisualDensity.compact,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  onPressed: () => _openDriverSessions(vehicle),
-                  icon: Icon(LucideIcons.list),
-                  label: const Text(
-                    'Sessions',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                ],
+              ),
+              const SizedBox(height: 6),
+              if (pill)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    value,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                      color: color,
+                    ),
+                  ),
+                )
+              else
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: <Widget>[
+                      Text(
+                        value,
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                      if (unit.isNotEmpty) ...<Widget>[
+                        const SizedBox(width: 3),
+                        Text(
+                          unit,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget secondaryStat({
+      required IconData icon,
+      required Color color,
+      required String label,
+      required String value,
+    }) {
+      return Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(icon, size: 13, color: color),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    minimumSize: const Size(0, 38),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 8,
+              const SizedBox(width: 7),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade500,
+                      ),
                     ),
-                    visualDensity: VisualDensity.compact,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  onPressed: _isSessionBusy
-                      ? null
-                      : hasActiveDriver
-                      ? () => _endActiveDriverSession(vehicle)
-                      : () => _showDriverSessionSheet(vehicle),
-                  icon: _isSessionBusy
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : Icon(
-                          hasActiveDriver
-                              ? LucideIcons.logOut
-                              : LucideIcons.playCircle,
-                        ),
-                  label: Text(
-                    hasActiveDriver ? 'End Session' : 'Start Session',
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12),
-                  ),
+                    Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
-        ],
-      ),
-    );
-  }
+        ),
+      );
+    }
 
-  Widget _driverChip({required IconData icon, required String label}) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: AppTheme.primaryBlue.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Icon(icon, size: 14, color: AppTheme.primaryBlue),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: const TextStyle(
-              color: AppTheme.primaryBlue,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// GT06/PT06 reports CSQ on a 0-4 scale (0 = no signal, 4 = excellent).
-  /// Render as bars for the diagnostic tile.
-  String _gsmBarsLabel(int gsm) {
-    if (gsm <= 0) return '0';
-    if (gsm >= 4) return '4';
-    return gsm.toString();
-  }
-
-  Color _gsmColor(int gsm) {
-    if (gsm >= 3) return Colors.green;
-    if (gsm == 2) return Colors.orange;
-    return Colors.red;
-  }
-
-  Widget _buildMetricBox(IconData icon, String val, String unit, String label, Color color) {
-    return Container(
-      constraints: const BoxConstraints(minHeight: 80),
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: Theme.of(context).brightness == Brightness.dark
-              ? Colors.white10
-              : const Color(0xFFF1F4F8),
-          width: 1.5,
+          color: isDark ? Colors.white10 : const Color(0xFFEDF1F7),
+          width: 1,
         ),
-        boxShadow: [
+        boxShadow: <BoxShadow>[
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 15,
-            offset: const Offset(0, 4),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, size: 16, color: color),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
+        children: <Widget>[
+          IntrinsicHeight(
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text(
-                  val,
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 16,
-                    color: Theme.of(context).colorScheme.onSurface,
-                  ),
+              children: <Widget>[
+                primaryStat(
+                  icon: LucideIcons.gauge,
+                  color: speedColor,
+                  label: strings.t('speed_label'),
+                  value: '${vehicle.speed.round()}',
+                  unit: 'km/h',
                 ),
-                if (unit.isNotEmpty) ...[
-                  const SizedBox(width: 1),
-                  Text(unit, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Colors.grey)),
-                ],
+                VerticalDivider(width: 1, thickness: 1, color: dividerColor),
+                primaryStat(
+                  icon: LucideIcons.navigation,
+                  color: AppTheme.primaryBlue,
+                  label: strings.t('today_km_label'),
+                  value: vehicle.todayKm.toStringAsFixed(1),
+                  unit: 'km',
+                ),
+                VerticalDivider(width: 1, thickness: 1, color: dividerColor),
+                primaryStat(
+                  icon: LucideIcons.power,
+                  color: engineColor,
+                  label: strings.t('engine'),
+                  value: vehicle.engineOn ? strings.t('on') : strings.t('off'),
+                  pill: true,
+                ),
               ],
             ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            label.toUpperCase(),
-            style: TextStyle(fontSize: 7.5, color: Colors.grey.shade500, fontWeight: FontWeight.w900, letterSpacing: 0.5),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+            child: Divider(height: 1, thickness: 1, color: dividerColor),
+          ),
+          IntrinsicHeight(
+            child: Row(
+              children: <Widget>[
+                secondaryStat(
+                  icon: LucideIcons.history,
+                  color: Colors.teal,
+                  label: strings.t('last_speed_label'),
+                  value: '${vehicle.lastSpeed.round()} km/h',
+                ),
+                VerticalDivider(width: 1, thickness: 1, color: dividerColor),
+                secondaryStat(
+                  icon: LucideIcons.milestone,
+                  color: Colors.deepPurple,
+                  label: strings.t('odometer_label'),
+                  value:
+                      '${vehicle.currentOdometer > 0 ? vehicle.currentOdometer.toStringAsFixed(0) : '0'} km',
+                ),
+                VerticalDivider(width: 1, thickness: 1, color: dividerColor),
+                secondaryStat(
+                  icon: LucideIcons.batteryCharging,
+                  color: batteryColor,
+                  label: strings.t('battery_label'),
+                  value: batteryValue,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickActionsSection(
+    VehicleRecord vehicle,
+    VehicleSettingsModel settings,
+  ) {
+    final actions = <Widget>[
+      if (settings.allowNotifications == 1)
+        _buildFixedActionButton(
+          icon: settings.notificationEnabled == 1
+              ? LucideIcons.bell
+              : LucideIcons.bellOff,
+          label: settings.notificationEnabled == 1 ? 'Alerts On' : 'Alerts Off',
+          color: settings.notificationEnabled == 1
+              ? AppTheme.primaryGreen
+              : Colors.red,
+          onTap: () => _toggleNotifications(vehicle),
+        ),
+      if (settings.allowHistory == 1)
+        _buildFixedActionButton(
+          icon: Icons.route_rounded,
+          label: 'Today Path',
+          color: AppTheme.primaryGreen,
+          onTap: () => _openHistory(vehicle, autoPlay: true),
+        ),
+      if (settings.allowEngineControl == 1 && settings.engineCutoff == 1)
+        _buildFixedActionButton(
+          icon: vehicle.isImmobilized ? LucideIcons.unlock : LucideIcons.lock,
+          label: vehicle.isImmobilizerBusy
+              ? 'Pending...'
+              : (vehicle.isImmobilized ? 'Engine Start' : 'Engine Stop'),
+          color: vehicle.isImmobilizerBusy
+              ? Colors.orange
+              : (vehicle.isImmobilized ? AppTheme.primaryGreen : Colors.red),
+          onTap: vehicle.isImmobilizerBusy
+              ? null
+              : () => _sendEngineCommand(
+                  vehicle,
+                  vehicle.isImmobilized ? 'restore' : 'immobilize',
+                ),
+        ),
+      if (settings.allowHistory == 1)
+        _buildFixedActionButton(
+          icon: LucideIcons.history,
+          label: 'History',
+          color: AppTheme.primaryBlue,
+          onTap: () => _openHistory(vehicle),
+        ),
+      if (_timeline.isNotEmpty)
+        _buildFixedActionButton(
+          icon: LucideIcons.calendarClock,
+          label: AppStrings.of(context).t('today_journey'),
+          color: AppTheme.primaryBlue,
+          onTap: () => _openTodaySheet(vehicle),
+        ),
+      if (settings.allowHistory == 1)
+        _buildFixedActionButton(
+          icon: LucideIcons.fileSearch,
+          label: 'Where was it?',
+          color: AppTheme.primaryBlue,
+          onTap: () => _openPositionCertificate(vehicle),
+        ),
+      _buildFixedActionButton(
+        icon: LucideIcons.share2,
+        label: 'Share Live',
+        color: AppTheme.primaryBlue,
+        onTap: () => _shareLiveLink(vehicle),
+      ),
+      _buildFixedActionButton(
+        icon: LucideIcons.navigation,
+        label: 'Find Car',
+        color: AppTheme.primaryBlue,
+        onTap: () => _findMyCar(vehicle),
+      ),
+      if (settings.canCallVehicle)
+        _buildFixedActionButton(
+          icon: LucideIcons.phoneCall,
+          label: 'Call Vehicle',
+          color: AppTheme.primaryBlue,
+          onTap: () => _callVehicle(vehicle, settings),
+        ),
+      _buildFixedActionButton(
+        icon: LucideIcons.fuel,
+        label: 'Nearby',
+        color: AppTheme.primaryGreen,
+        onTap: () => _openNearbyPois(vehicle),
+      ),
+      _buildFixedActionButton(
+        icon: LucideIcons.gauge,
+        label: 'Score',
+        color: AppTheme.primaryGreen,
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => DrivingScoreScreen(vehicle: vehicle),
+          ),
+        ),
+      ),
+      if (settings.allowConfig == 1)
+        _buildFixedActionButton(
+          icon: LucideIcons.settings,
+          label: 'Config',
+          color: Colors.grey.shade700,
+          onTap: () => _showConfigModal(vehicle),
+        ),
+      if (settings.allowDocuments == 1)
+        _buildFixedActionButton(
+          icon: LucideIcons.folderOpen,
+          label: 'Documents',
+          color: Colors.deepPurple,
+          onTap: () => _openDocuments(vehicle),
+        ),
+    ];
+
+    final showEngineBadge =
+        settings.allowEngineControl == 1 &&
+        settings.engineCutoff == 1 &&
+        (vehicle.isImmobilizerBusy || vehicle.isImmobilized);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: Theme.of(context).brightness == Brightness.dark
+              ? Colors.white10
+              : const Color(0xFFEDF1F7),
+          width: 1,
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Text(
+                'Controls & Tools',
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurface,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 14,
+                ),
+              ),
+              const Spacer(),
+              if (showEngineBadge)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (vehicle.isImmobilizerBusy
+                            ? Colors.orange
+                            : Colors.red)
+                        .withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    vehicle.isImmobilizerBusy
+                        ? 'ENGINE PENDING'
+                        : 'ENGINE CUT',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      color: vehicle.isImmobilizerBusy
+                          ? Colors.orange.shade800
+                          : Colors.red.shade700,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const spacing = 8.0;
+              final itemWidth = (constraints.maxWidth - 2 * spacing) / 3;
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: <Widget>[
+                  for (final btn in actions)
+                    SizedBox(width: itemWidth, child: btn),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -2811,161 +2335,90 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   }) {
     final isDisabled = onTap == null;
     final baseColor = isDisabled ? Colors.grey : color;
-    
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // Calculate width to fit 3 items per row using the actual available
-        // width (LayoutBuilder constraints) rather than the full screen, so
-        // the buttons can't overflow the panel. Matches the parent Wrap
-        // spacing of 10px (two gaps between three items).
-        const spacing = 10.0;
-        final itemWidth = (constraints.maxWidth - 2 * spacing) / 3;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
-        return Container(
-          width: itemWidth,
+    return Material(
+      color: isDisabled
+          ? Theme.of(context).scaffoldBackgroundColor
+          : (isDark
+              ? Colors.white.withValues(alpha: 0.04)
+              : const Color(0xFFF8FAFD)),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(15),
-            boxShadow: [
-              if (!isDisabled)
-                BoxShadow(
-                  color: color.withValues(alpha: 0.05),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
-                ),
-            ],
-          ),
-          child: Material(
-            color: isDisabled
-                ? Theme.of(context).scaffoldBackgroundColor
-                : Theme.of(context).cardColor,
-            borderRadius: BorderRadius.circular(15),
-            elevation: isDisabled ? 0 : 0.5,
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(15),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(15),
-                  border: Border.all(
-                    color: isDisabled ? Colors.transparent : color.withValues(alpha: 0.1),
-                    width: 1,
-                  ),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: baseColor.withValues(alpha: 0.08),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(icon, size: 18, color: baseColor),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      label,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w800,
-                        color: isDisabled
-                            ? Colors.grey.shade600
-                            : Theme.of(context).colorScheme.onSurface,
-                        letterSpacing: -0.2,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isDisabled
+                  ? Colors.transparent
+                  : color.withValues(alpha: 0.14),
+              width: 1,
             ),
           ),
-        );
-      },
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: baseColor.withValues(alpha: 0.10),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, size: 17, color: baseColor),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: isDisabled
+                      ? Colors.grey.shade500
+                      : Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
-  Widget _buildVehicleMetaCard(VehicleRecord vehicle) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 10)],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(AppStrings.of(context).t('vehicle_overview'), style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontWeight: FontWeight.w900, fontSize: 16)),
-          const SizedBox(height: 20),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final itemWidth = (constraints.maxWidth - 12) / 2;
-              final tiles = <Widget>[
-                SizedBox(
-                  width: itemWidth,
-                  child: _buildDetailTile(
-                    icon: LucideIcons.badgeCheck,
-                    label: 'Reg. Number',
-                    value: vehicle.registrationNumber,
-                    onCopy: vehicle.registrationNumber.isNotEmpty
-                        ? () {
-                            Clipboard.setData(ClipboardData(text: vehicle.registrationNumber));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Registration number copied'),
-                                duration: Duration(seconds: 2),
-                              ),
-                            );
-                          }
-                        : null,
-                  ),
-                ),
-                SizedBox(width: itemWidth, child: _buildDetailTile(icon: LucideIcons.car, label: 'Vehicle Name', value: vehicle.name)),
-                SizedBox(width: itemWidth, child: _buildDetailTile(icon: LucideIcons.layers, label: 'Type', value: vehicle.typeName)),
-                SizedBox(width: itemWidth, child: _buildDetailTile(icon: LucideIcons.cpu, label: 'Model', value: vehicle.model)),
-                SizedBox(
-                  width: itemWidth,
-                  child: _buildDetailTile(
-                    icon: LucideIcons.info,
-                    label: 'Device ID',
-                    value: vehicle.imei,
-                    onCopy: vehicle.imei.isNotEmpty
-                        ? () {
-                            Clipboard.setData(ClipboardData(text: vehicle.imei));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Device ID copied'),
-                                duration: Duration(seconds: 2),
-                              ),
-                            );
-                          }
-                        : null,
-                  ),
-                ),
-                SizedBox(width: itemWidth, child: _buildDetailTile(icon: LucideIcons.gauge, label: 'Speed Limit', value: '${vehicle.overspeedLimit} km/h')),
-                SizedBox(width: itemWidth, child: _buildDetailTile(icon: LucideIcons.shieldAlert, label: 'Radius Alert', value: '${vehicle.geofenceRadius} m')),
-                SizedBox(width: itemWidth, child: _buildDetailTile(icon: LucideIcons.history, label: 'Odometer', value: '${(vehicle.currentOdometer > 0 ? vehicle.currentOdometer : 0).toStringAsFixed(0)} km')),
-              ];
-
-              if (vehicle.showEngineRpm == 1 && vehicle.engineRpm > 0) {
-                tiles.add(
-                  SizedBox(width: itemWidth, child: _buildDetailTile(icon: LucideIcons.gauge, label: 'Engine RPM', value: vehicle.engineRpm.toStringAsFixed(0))),
-                );
-              }
-              if (vehicle.showBatteryVoltage == 1 && vehicle.batteryVoltage > 0) {
-                tiles.add(
-                  SizedBox(width: itemWidth, child: _buildDetailTile(icon: LucideIcons.batteryCharging, label: 'Battery Voltage', value: '${vehicle.batteryVoltage.toStringAsFixed(1)} V')),
-                );
-              }
-              return Wrap(spacing: 12, runSpacing: 12, children: tiles);
-            },
-          ),
-        ],
-      ),
+  Widget _buildHeaderVehicleIcon(VehicleRecord vehicle) {
+    final color = _statusColorFor(vehicle);
+    final t = vehicle.typeName.toLowerCase();
+    final fallbackIcon = t.contains('truck') || t.contains('lorry')
+        ? LucideIcons.truck
+        : t.contains('bus')
+            ? LucideIcons.bus
+            : (t.contains('bike') ||
+                    t.contains('cycle') ||
+                    t.contains('scoot'))
+                ? LucideIcons.bike
+                : LucideIcons.car;
+    final statusUrl = vehicle.statusIconUrl;
+    final baseUrl = vehicle.vehicleIconUrl;
+    if (statusUrl.isEmpty && baseUrl.isEmpty) {
+      return Icon(fallbackIcon, size: 24, color: color);
+    }
+    return CachedNetworkImage(
+      imageUrl: statusUrl.isNotEmpty ? statusUrl : baseUrl,
+      fit: BoxFit.contain,
+      placeholder: (c, u) => Icon(fallbackIcon, size: 24, color: color),
+      errorWidget: (c, u, e) => baseUrl.isNotEmpty && baseUrl != statusUrl
+          ? CachedNetworkImage(
+              imageUrl: baseUrl,
+              fit: BoxFit.contain,
+              errorWidget: (c2, u2, e2) =>
+                  Icon(fallbackIcon, size: 24, color: color),
+            )
+          : Icon(fallbackIcon, size: 24, color: color),
     );
   }
 
@@ -2974,49 +2427,6 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     if (d == null) return '--';
     const months = <String>['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     return '${d.day.toString().padLeft(2, '0')} ${months[d.month - 1]} ${d.year}';
-  }
-
-
-  Widget _buildDetailTile({
-    required IconData icon,
-    required String label,
-    required String value,
-    VoidCallback? onCopy,
-  }) {
-    return GestureDetector(
-      onTap: onCopy,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Theme.of(context).scaffoldBackgroundColor,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(color: Theme.of(context).cardColor, borderRadius: BorderRadius.circular(8)),
-              child: Icon(icon, size: 14, color: AppTheme.primaryBlue),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(label, style: TextStyle(color: Colors.grey.shade500, fontSize: 9, fontWeight: FontWeight.w700)),
-                  Text(value.isEmpty ? '--' : value, style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 11, fontWeight: FontWeight.w800), overflow: TextOverflow.ellipsis),
-                ],
-              ),
-            ),
-            if (onCopy != null) ...[
-              const SizedBox(width: 4),
-              Icon(LucideIcons.copy, size: 12, color: Colors.grey.shade400),
-            ],
-          ],
-        ),
-      ),
-    );
   }
 
   Widget _buildMapOverlayButton({
@@ -3078,23 +2488,6 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   }
 
 
-  String _formatUpdatedAt(String createdAt) {
-    final parsed = DateTime.tryParse(createdAt);
-    if (parsed == null) {
-      return '--';
-    }
-    final local = parsed.toLocal();
-    final day = local.day.toString().padLeft(2, '0');
-    final month = local.month.toString().padLeft(2, '0');
-    final year = local.year.toString();
-    final minute = local.minute.toString().padLeft(2, '0');
-    final meridiem = local.hour >= 12 ? 'PM' : 'AM';
-    final hour = (local.hour % 12 == 0 ? 12 : local.hour % 12)
-        .toString()
-        .padLeft(2, '0');
-
-    return '$day-$month-$year $hour:$minute $meridiem';
-  }
 }
 
 class VehicleLiveMapScreen extends StatefulWidget {

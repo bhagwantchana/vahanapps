@@ -33,6 +33,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
   final String _groupBy = 'vehicle';
   final String _dueStatus = 'all';
   int _vehicleId = 0;
+  String? _fromDate;
+  String? _toDate;
   bool _isLoading = false;
   bool _isExporting = false;
   String _error = '';
@@ -62,6 +64,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
         vehicleId: _vehicleId,
         dueStatus: _dueStatus,
         groupBy: _groupBy,
+        fromDate: _fromDate,
+        toDate: _toDate,
         includeExport: includeExport,
       );
 
@@ -219,9 +223,86 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return '$d ${months[m]} ${parts[0]}';
   }
 
-  /// Always-visible bar stating which period this report covers. The report
-  /// used to give no hint of its date range at all, so a 7-day default looked
-  /// like "everything" — and an empty period looked like a broken screen.
+  String _ymd(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-'
+      '${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
+
+  Future<void> _pickDateRange() async {
+    final now = DateTime.now();
+    await showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        Widget preset(String title, DateTime from, DateTime to) => ListTile(
+              leading: Icon(LucideIcons.calendar, size: 18, color: AppTheme.primaryBlue),
+              title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                setState(() {
+                  _fromDate = _ymd(from);
+                  _toDate = _ymd(to);
+                });
+                _fetchReport();
+              },
+            );
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 16, 12, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: Text(
+                    'Select Date Range',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                  ),
+                ),
+                preset('Today', now, now),
+                preset(
+                  'Yesterday',
+                  now.subtract(const Duration(days: 1)),
+                  now.subtract(const Duration(days: 1)),
+                ),
+                preset('Last 7 Days', now.subtract(const Duration(days: 6)), now),
+                preset('Last 30 Days', now.subtract(const Duration(days: 29)), now),
+                ListTile(
+                  leading: Icon(LucideIcons.calendarRange, size: 18, color: AppTheme.primaryGreen),
+                  title: const Text(
+                    'Custom Range...',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  onTap: () async {
+                    Navigator.pop(sheetCtx);
+                    final picked = await showDateRangePicker(
+                      context: context,
+                      firstDate: now.subtract(const Duration(days: 180)),
+                      lastDate: now,
+                    );
+                    if (picked != null && mounted) {
+                      setState(() {
+                        _fromDate = _ymd(picked.start);
+                        _toDate = _ymd(picked.end);
+                      });
+                      _fetchReport();
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Always-visible bar stating which period this report covers. Tapping
+  /// switches quickly between Today, Yesterday, Last 7 Days, 30 Days or Custom.
   Widget _buildDateRangeBar(ReportData? report) {
     final from = report?.fromDate ?? '';
     final to = report?.toDate ?? '';
@@ -230,29 +311,36 @@ class _ReportsScreenState extends State<ReportsScreen> {
         : (from == to
             ? _prettyDate(from)
             : '${_prettyDate(from)}  –  ${_prettyDate(to)}');
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: AppTheme.primaryBlue.withValues(alpha: 0.07),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: <Widget>[
-          Icon(LucideIcons.calendarDays, size: 16, color: AppTheme.primaryBlue),
-          const SizedBox(width: 8),
-          Text('Period: ',
-              style: TextStyle(
-                  fontSize: 12.5,
-                  color: Colors.grey.shade600,
-                  fontWeight: FontWeight.w600)),
-          Expanded(
-            child: Text(label,
+    final isMaintenance = _reportKey == 'maintenance_due';
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: isMaintenance ? null : _pickDateRange,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppTheme.primaryBlue.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(LucideIcons.calendarDays, size: 16, color: AppTheme.primaryBlue),
+            const SizedBox(width: 8),
+            Text('Period: ',
                 style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.primaryBlue)),
-          ),
-        ],
+                    fontSize: 12.5,
+                    color: Colors.grey.shade600,
+                    fontWeight: FontWeight.w600)),
+            Expanded(
+              child: Text(label,
+                  style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.primaryBlue)),
+            ),
+            if (!isMaintenance)
+              Icon(LucideIcons.chevronDown, size: 16, color: AppTheme.primaryBlue),
+          ],
+        ),
       ),
     );
   }
@@ -643,6 +731,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   .toList(),
             ),
           ),
+          if (rows.length > 30)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+              child: Text(
+                'Showing 30 of ${rows.length} rows · Export CSV to view all',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey.shade600,
+                ),
+              ),
+            ),
         ],
       ),
     );

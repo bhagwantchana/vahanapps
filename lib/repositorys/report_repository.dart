@@ -87,6 +87,8 @@ class ReportRepository {
     int vehicleId = 0,
     String dueStatus = 'all',
     String groupBy = 'vehicle',
+    String? fromDate,
+    String? toDate,
     bool includeExport = false,
   }) async {
     try {
@@ -98,6 +100,8 @@ class ReportRepository {
           'vehicle_id': vehicleId,
           'due_status': dueStatus,
           'group_by': groupBy,
+          if (fromDate != null && fromDate.isNotEmpty) 'from_date': fromDate,
+          if (toDate != null && toDate.isNotEmpty) 'to_date': toDate,
           'include_export': includeExport ? 1 : 0,
         }),
         options: NetworkApi.buildOptions(authToken: await _getToken()),

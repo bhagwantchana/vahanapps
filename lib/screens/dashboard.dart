@@ -11,7 +11,6 @@ import 'package:fleet_monitor/widgets/alerts_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:lucide_icons/lucide_icons.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key, this.initialIndex = 0});
@@ -49,14 +48,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _buildNavItem({
     required int index,
-    required IconData icon,
+    required IconData activeIcon,
+    required IconData inactiveIcon,
     required String label,
     required bool isDark,
     Widget? badge,
   }) {
     final selected = _currentIndex == index;
-    final primaryColor = AppTheme.primaryGreen;
-    final inactiveColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
+    final activeColor = isDark ? AppTheme.darkPrimary : AppTheme.primaryBlue;
+    final inactiveColor =
+        isDark ? Colors.grey.shade400 : const Color(0xFF718096);
 
     return Expanded(
       child: Material(
@@ -70,68 +71,90 @@ class _DashboardScreenState extends State<DashboardScreen> {
           },
           splashColor: Colors.transparent,
           highlightColor: Colors.transparent,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOutCubic,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? primaryColor.withValues(alpha: isDark ? 0.16 : 0.12)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: <Widget>[
-                      AnimatedScale(
-                        scale: selected ? 1.08 : 1.0,
-                        duration: const Duration(milliseconds: 200),
-                        curve: Curves.easeOutCubic,
-                        child: Icon(
-                          icon,
-                          size: 21,
-                          color: selected ? primaryColor : inactiveColor,
-                        ),
-                      ),
-                      if (badge != null)
-                        Positioned(
-                          right: -7,
-                          top: -3,
-                          child: badge,
-                        ),
-                    ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              // Modern top-bar gradient accent indicator
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                width: selected ? 28 : 0,
+                height: 3,
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  gradient: selected
+                      ? const LinearGradient(
+                          colors: <Color>[
+                            AppTheme.primaryBlue,
+                            AppTheme.primaryGreen,
+                          ],
+                        )
+                      : null,
+                  borderRadius: const BorderRadius.vertical(
+                    bottom: Radius.circular(4),
                   ),
                 ),
-                const SizedBox(height: 3),
-                Text(
+              ),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  gradient: selected
+                      ? LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: <Color>[
+                            activeColor.withValues(alpha: isDark ? 0.24 : 0.12),
+                            AppTheme.primaryGreen
+                                .withValues(alpha: isDark ? 0.18 : 0.12),
+                          ],
+                        )
+                      : null,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: <Widget>[
+                    AnimatedScale(
+                      scale: selected ? 1.12 : 1.0,
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutBack,
+                      child: Icon(
+                        selected ? activeIcon : inactiveIcon,
+                        size: 22,
+                        color: selected ? activeColor : inactiveColor,
+                      ),
+                    ),
+                    if (badge != null)
+                      Positioned(
+                        right: -9,
+                        top: -5,
+                        child: badge,
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 3),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
                   label,
                   maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 11,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected ? primaryColor : inactiveColor,
-                    letterSpacing: selected ? -0.2 : -0.1,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                    color: selected ? activeColor : inactiveColor,
+                    letterSpacing: -0.1,
                   ),
                 ),
-                const SizedBox(height: 2),
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  width: selected ? 12 : 0,
-                  height: 2.5,
-                  decoration: BoxDecoration(
-                    color: selected ? primaryColor : Colors.transparent,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 4),
+            ],
           ),
         ),
       ),
@@ -157,11 +180,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         decoration: BoxDecoration(
           color: Theme.of(context).cardTheme.color ??
               (isDark ? AppTheme.darkSurface : Colors.white),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
           boxShadow: <BoxShadow>[
             BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
-              blurRadius: 18,
+              color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.07),
+              blurRadius: 16,
               offset: const Offset(0, -4),
             ),
           ],
@@ -169,7 +192,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             top: BorderSide(
               color: isDark
                   ? Colors.white.withValues(alpha: 0.08)
-                  : Colors.black.withValues(alpha: 0.05),
+                  : const Color(0xFFE8EEF5),
               width: 1,
             ),
           ),
@@ -177,18 +200,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
         child: SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.only(top: 6, bottom: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Row(
               children: <Widget>[
                 _buildNavItem(
                   index: 0,
-                  icon: LucideIcons.home,
+                  activeIcon: Icons.home_rounded,
+                  inactiveIcon: Icons.home_outlined,
                   label: strings.t('tab_home'),
                   isDark: isDark,
                 ),
                 _buildNavItem(
                   index: 1,
-                  icon: LucideIcons.car,
+                  activeIcon: Icons.directions_car_filled_rounded,
+                  inactiveIcon: Icons.directions_car_outlined,
                   label: strings.t('tab_vehicles'),
                   isDark: isDark,
                 ),
@@ -198,20 +223,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     Widget? badge;
                     if (unread > 0) {
                       badge = Container(
-                        padding: const EdgeInsets.all(3.5),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4.5,
+                          vertical: 1.5,
+                        ),
                         decoration: BoxDecoration(
                           color: AppColors.red,
-                          shape: BoxShape.circle,
+                          borderRadius: BorderRadius.circular(99),
                           border: Border.all(
                             color: isDark ? AppTheme.darkSurface : Colors.white,
-                            width: 1.5,
+                            width: 1.4,
+                          ),
+                        ),
+                        child: Text(
+                          unread > 99 ? '99+' : '$unread',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w900,
+                            height: 1.1,
                           ),
                         ),
                       );
                     }
                     return _buildNavItem(
                       index: 2,
-                      icon: LucideIcons.bell,
+                      activeIcon: Icons.notifications_rounded,
+                      inactiveIcon: Icons.notifications_outlined,
                       label: strings.t('tab_alerts'),
                       isDark: isDark,
                       badge: badge,
@@ -220,13 +258,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 _buildNavItem(
                   index: 3,
-                  icon: LucideIcons.barChart2,
+                  activeIcon: Icons.analytics_rounded,
+                  inactiveIcon: Icons.analytics_outlined,
                   label: strings.t('tab_reports'),
                   isDark: isDark,
                 ),
                 _buildNavItem(
                   index: 4,
-                  icon: LucideIcons.user,
+                  activeIcon: Icons.person_rounded,
+                  inactiveIcon: Icons.person_outline_rounded,
                   label: strings.t('tab_profile'),
                   isDark: isDark,
                 ),

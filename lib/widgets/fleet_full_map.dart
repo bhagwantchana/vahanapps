@@ -738,8 +738,6 @@ class _VehicleDetailsCard extends StatelessWidget {
                   children: <Widget>[
                     if (vehicle.isWeakGps)
                       _DiagBadge(label: strings.t('weak_gps'), color: Colors.orange),
-                    if (vehicle.isWeakSignal)
-                      _DiagBadge(label: strings.t('weak_signal'), color: Colors.deepOrange),
                     if (vehicle.isLowPower)
                       _DiagBadge(label: strings.t('low_battery'), color: Colors.red),
                   ],
