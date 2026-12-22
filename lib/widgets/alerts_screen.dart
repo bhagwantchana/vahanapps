@@ -146,9 +146,10 @@ class _AlertsScreenState extends State<AlertsScreen> {
                         return;
                       }
                       setSheetState(() {
-                        selectedVehicle = vehicles.firstWhere(
-                          (vehicle) => vehicle.id == value,
-                        );
+                        selectedVehicle = vehicles
+                                .where((vehicle) => vehicle.id == value)
+                                .firstOrNull ??
+                            selectedVehicle;
                       });
                     },
                   ),

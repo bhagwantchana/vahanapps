@@ -15,6 +15,7 @@ import 'package:fleet_monitor/repositorys/vehicle_repository.dart';
 import 'package:fleet_monitor/screens/login_screen.dart';
 import 'package:fleet_monitor/screens/profile_screen.dart';
 import 'package:fleet_monitor/services/lifecycle_refresh.dart';
+import 'package:fleet_monitor/services/local_notification.dart';
 import 'package:fleet_monitor/services/sse_client.dart';
 import 'package:fleet_monitor/widgets/google_fleet_map.dart';
 import 'package:fleet_monitor/widgets/native_vehicle_map.dart' show MapStopPin;
@@ -96,6 +97,11 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      try {
+        CustomNotificationSoundService().markLaunchGateOpen();
+      } catch (_) {}
+    });
     _load();
   }
 
