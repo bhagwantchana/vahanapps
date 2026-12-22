@@ -12,6 +12,7 @@ import 'package:fleet_monitor/l10n/app_strings.dart';
 import 'package:fleet_monitor/screens/assigned_vehicle_maintenance_screen.dart';
 import 'package:fleet_monitor/screens/document_vault_screen.dart';
 import 'package:fleet_monitor/screens/driver_sessions_screen.dart';
+import 'package:fleet_monitor/screens/fleet_ai_screen.dart';
 import 'package:fleet_monitor/screens/geofence_screen.dart';
 import 'package:fleet_monitor/screens/login_screen.dart';
 import 'package:fleet_monitor/screens/reports_screen.dart';
@@ -195,6 +196,20 @@ class AppDrawer extends StatelessWidget {
                     Navigator.pop(context);
                     Navigator.pushNamed(context, SubUsersScreen.routeName);
                   },
+                );
+              },
+            ),
+            _drawerItem(
+              context,
+              icon: Icons.auto_awesome_rounded,
+              title: AppStrings.of(context).t('ai_title'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const FleetAiScreen(),
+                  ),
                 );
               },
             ),

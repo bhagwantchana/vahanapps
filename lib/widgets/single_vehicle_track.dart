@@ -25,6 +25,7 @@ import 'package:fleet_monitor/widgets/live_address_text.dart';
 import 'package:fleet_monitor/widgets/google_fleet_map.dart';
 import 'package:fleet_monitor/widgets/native_vehicle_map.dart';
 import 'package:fleet_monitor/widgets/parent_pin_picker.dart';
+import 'package:fleet_monitor/widgets/recharge_sheet.dart';
 import 'package:fleet_monitor/widgets/today_journey_drawer.dart';
 import 'package:fleet_monitor/widgets/map_motion.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
@@ -1803,34 +1804,73 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                       ),
                     ],
                     const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: expiryColor.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(LucideIcons.calendar, size: 11, color: expiryColor),
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: Text(
-                              '${AppStrings.of(context).t('plan_expiry')}: ${_formatExpiryDateOnly(vehicle)}'
-                              '${vehicle.expiryBadgeLabel.isNotEmpty ? ' · ${vehicle.expiryBadgeLabel}' : ''}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: expiryColor,
+                    InkWell(
+                      onTap: vehicle.deviceId > 0
+                          ? () {
+                              final all = context
+                                      .read<VehicleCubit>()
+                                      .state
+                                      .vechileListModel
+                                      ?.data ??
+                                  <VehicleRecord>[vehicle];
+                              RechargeSheet.show(
+                                context,
+                                vehicles: all,
+                                preselectedDeviceId: vehicle.deviceId,
+                              );
+                            }
+                          : null,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: expiryColor.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(LucideIcons.calendar, size: 11, color: expiryColor),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                '${AppStrings.of(context).t('plan_expiry')}: ${_formatExpiryDateOnly(vehicle)}'
+                                '${vehicle.expiryBadgeLabel.isNotEmpty ? ' · ${vehicle.expiryBadgeLabel}' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: expiryColor,
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                            if (vehicle.showExpiryBadge) ...<Widget>[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 1.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.primaryBlue,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  AppStrings.of(context).t('recharge'),
+                                  style: const TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
                   ],

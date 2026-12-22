@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:fleet_monitor/constant/app_theme.dart';
+import 'package:fleet_monitor/constant/preferences.dart';
 import 'package:fleet_monitor/cubits/home_cubit/home_cubit.dart';
 import 'package:fleet_monitor/cubits/home_cubit/home_state.dart';
 import 'package:fleet_monitor/cubits/settings_cubit/settings_cubit.dart';
@@ -10,6 +11,7 @@ import 'package:fleet_monitor/models/vechile_list_model.dart';
 import 'package:fleet_monitor/models/vehicle_record.dart';
 import 'package:fleet_monitor/l10n/app_strings.dart';
 import 'package:fleet_monitor/repositorys/vehicle_repository.dart';
+import 'package:fleet_monitor/screens/fleet_ai_screen.dart';
 import 'package:fleet_monitor/services/sse_client.dart';
 import 'package:fleet_monitor/services/assigned_vehicle_reminder_service.dart';
 import 'package:fleet_monitor/services/geofence_monitor_service.dart';
@@ -23,6 +25,7 @@ import 'package:fleet_monitor/widgets/overview_dashboard.dart';
 import 'package:fleet_monitor/widgets/cards_dashboard.dart';
 import 'package:fleet_monitor/widgets/google_fleet_map.dart';
 import 'package:fleet_monitor/widgets/native_vehicle_map.dart';
+import 'package:fleet_monitor/widgets/recharge_sheet.dart';
 import 'package:fleet_monitor/widgets/single_vehicle_track.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -60,6 +63,7 @@ class _HomeScreenState extends State<HomeScreen> {
   // Overview dashboard → full map drill-down (which status the map opened on).
   bool _overviewMapOpen = false;
   String _overviewMapFilter = 'all';
+  bool _checkedDailyExpiryNudge = false;
   Timer? _autoRefreshTimer;
   // bool _isAutoRefreshing = false;
 
@@ -276,6 +280,112 @@ class _HomeScreenState extends State<HomeScreen> {
     await _syncVehicleCareReminders();
   }
 
+  /// Non-irritating recharge reminder: shows at most ONCE per calendar day
+  /// when 1+ vehicle plans have expired, never interrupting repeated refreshes.
+  Future<void> _maybeShowDailyExpiryPrompt(List<VehicleRecord> vehicles) async {
+    if (_checkedDailyExpiryNudge || !mounted || vehicles.isEmpty) return;
+    _checkedDailyExpiryNudge = true;
+
+    final expiredVehicles =
+        vehicles.where((v) => v.isExpired && v.deviceId > 0).toList();
+    if (expiredVehicles.isEmpty) return;
+
+    final now = DateTime.now();
+    final todayKey =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final seenDate = await LocalStorage.readValue('recharge_nudge_date');
+    if (seenDate == todayKey || !mounted) return;
+    await LocalStorage.setValue('recharge_nudge_date', todayKey);
+    if (!mounted) return;
+
+    final strings = AppStrings.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(
+                      LucideIcons.wallet,
+                      color: Colors.red,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      strings.tf('expired_nudge_title', <String, String>{
+                        'n': '${expiredVehicles.length}',
+                      }),
+                      style: const TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                strings.t('expired_nudge_body'),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Colors.grey.shade700,
+                  height: 1.35,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(sheetCtx),
+                      child: Text(strings.t('later')),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primaryGreen,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () {
+                        Navigator.pop(sheetCtx);
+                        RechargeSheet.show(context, vehicles: vehicles);
+                      },
+                      icon: const Icon(LucideIcons.wallet, size: 17),
+                      label: Text(
+                        strings.t('recharge_now'),
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _autoRefreshTimer?.cancel();
@@ -370,6 +480,29 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         title: const AppLogo(),
         actions: <Widget>[
+          IconButton(
+            tooltip: AppStrings.of(context).t('ai_title'),
+            icon: Container(
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: AppTheme.primaryBlue.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                LucideIcons.sparkles,
+                size: 18,
+                color: AppTheme.primaryBlue,
+              ),
+            ),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => const FleetAiScreen(),
+                ),
+              );
+            },
+          ),
           BlocBuilder<HomeCubit, HomeState>(
             builder: (context, state) {
               final dashboardData = state.dashboardModel?.data;
@@ -421,6 +554,7 @@ class _HomeScreenState extends State<HomeScreen> {
               state.dashboardModel?.data?.vehicleList ?? <VehicleRecord>[];
           WidgetsBinding.instance.addPostFrameCallback((_) {
             _syncVehicleSetFromDashboard(dashboardVehicles);
+            unawaited(_maybeShowDailyExpiryPrompt(dashboardVehicles));
           });
         },
         builder: (context, state) {

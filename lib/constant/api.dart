@@ -89,4 +89,6 @@ class AppUrl {
   static const String skipStopToday = '${baseUrl}skipStopToday';
   static const String busDelayStatus = '${baseUrl}busDelayStatus';
   static const String broadcastBusDelay = '${baseUrl}broadcastBusDelay';
+  static const String rechargeOptions = '${baseUrl}rechargeOptions';
+  static const String submitRechargeRequest = '${baseUrl}submitRechargeRequest';
 }

@@ -12,6 +12,7 @@ import 'package:fleet_monitor/widgets/app_logo.dart';
 import 'package:fleet_monitor/widgets/custom_text.dart';
 import 'package:fleet_monitor/widgets/drawer.dart';
 import 'package:fleet_monitor/widgets/live_address_text.dart';
+import 'package:fleet_monitor/widgets/recharge_sheet.dart';
 import 'package:fleet_monitor/widgets/single_vehicle_track.dart';
 import 'package:fleet_monitor/widgets/skeleton.dart';
 import 'package:flutter/material.dart';
@@ -474,7 +475,22 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
                     ),
                     if (vehicle.showExpiryBadge) ...<Widget>[
                       const SizedBox(height: 5),
-                      _buildExpiryBadge(vehicle),
+                      GestureDetector(
+                        onTap: () {
+                          final all = context
+                                  .read<VehicleCubit>()
+                                  .state
+                                  .vechileListModel
+                                  ?.data ??
+                              <VehicleRecord>[vehicle];
+                          RechargeSheet.show(
+                            context,
+                            vehicles: all,
+                            preselectedDeviceId: vehicle.deviceId,
+                          );
+                        },
+                        child: _buildExpiryBadge(vehicle),
+                      ),
                     ],
                     const SizedBox(height: 4),
                     FittedBox(

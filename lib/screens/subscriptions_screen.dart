@@ -4,6 +4,7 @@ import 'package:fleet_monitor/cubits/vehicles_cubit/vehicle_cubit.dart';
 import 'package:fleet_monitor/cubits/vehicles_cubit/vehicle_state.dart';
 import 'package:fleet_monitor/l10n/app_strings.dart';
 import 'package:fleet_monitor/models/vehicle_record.dart';
+import 'package:fleet_monitor/widgets/recharge_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -139,6 +140,31 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                   ],
                 ),
                 const SizedBox(height: 18),
+                if (expired + expiring > 0) ...<Widget>[
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primaryGreen,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () => RechargeSheet.show(
+                        context,
+                        vehicles: vehicles,
+                      ),
+                      icon: const Icon(LucideIcons.wallet, size: 17),
+                      label: Text(
+                        '${strings.t('recharge_now')} (${expired + expiring})',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
                 if (sorted.isEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 60),
@@ -159,9 +185,9 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                     ),
                   )
                 else
-                  ...sorted.map((v) => _subscriptionCard(v, strings)),
+                  ...sorted.map((v) => _subscriptionCard(v, vehicles, strings)),
                 const SizedBox(height: 8),
-                _renewHint(strings),
+                _renewHint(vehicles, strings),
               ],
             ),
           );
@@ -213,7 +239,11 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     );
   }
 
-  Widget _subscriptionCard(VehicleRecord vehicle, AppStrings strings) {
+  Widget _subscriptionCard(
+    VehicleRecord vehicle,
+    List<VehicleRecord> allVehicles,
+    AppStrings strings,
+  ) {
     final color = _statusColor(vehicle);
     final colorLight = _statusColorLight(vehicle);
     final expiry = vehicle.expiryDateValue;
@@ -320,21 +350,54 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: colorLight,
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          badge,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                            color: color,
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: colorLight,
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              badge,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: color,
+                              ),
+                            ),
                           ),
-                        ),
+                          if (vehicle.showExpiryBadge || vehicle.deviceId > 0) ...<Widget>[
+                            const SizedBox(height: 6),
+                            InkWell(
+                              onTap: () => RechargeSheet.show(
+                                context,
+                                vehicles: allVehicles,
+                                preselectedDeviceId: vehicle.deviceId,
+                              ),
+                              borderRadius: BorderRadius.circular(14),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.primaryBlue,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Text(
+                                  strings.t('recharge'),
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ],
                   ),
@@ -347,29 +410,36 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     );
   }
 
-  Widget _renewHint(AppStrings strings) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppTheme.primaryBlue.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppTheme.primaryBlue.withValues(alpha: 0.15)),
-      ),
-      child: Row(
-        children: <Widget>[
-          Icon(LucideIcons.headphones, size: 18, color: AppTheme.primaryBlue),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              strings.t('subs_renew_hint'),
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.primaryBlue,
+  Widget _renewHint(List<VehicleRecord> vehicles, AppStrings strings) {
+    return InkWell(
+      onTap: vehicles.isEmpty
+          ? null
+          : () => RechargeSheet.show(context, vehicles: vehicles),
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppTheme.primaryBlue.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppTheme.primaryBlue.withValues(alpha: 0.15)),
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(LucideIcons.wallet, size: 18, color: AppTheme.primaryBlue),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                strings.t('recharge_plan_title'),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.primaryBlue,
+                ),
               ),
             ),
-          ),
-        ],
+            Icon(LucideIcons.chevronRight, size: 18, color: AppTheme.primaryBlue),
+          ],
+        ),
       ),
     );
   }

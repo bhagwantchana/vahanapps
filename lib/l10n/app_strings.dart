@@ -1875,6 +1875,121 @@ class AppStrings {
       'hi': '{n} मुख्य स्टॉप',
       'pa': '{n} ਮੁੱਖ ਸਟਾਪ',
     },
+    'recharge_plan_title': <String, String>{
+      'en': 'Recharge Tracking Plan',
+      'hi': 'ट्रैकिंग प्लान रिचार्ज करें',
+      'pa': 'ਟ੍ਰੈਕਿੰਗ ਪਲਾਨ ਰੀਚਾਰਜ ਕਰੋ',
+    },
+    'recharge_now': <String, String>{
+      'en': 'Recharge Now',
+      'hi': 'अभी रिचार्ज करें',
+      'pa': 'ਹੁਣੇ ਰੀਚਾਰਜ ਕਰੋ',
+    },
+    'recharge': <String, String>{
+      'en': 'Recharge',
+      'hi': 'रिचार्ज',
+      'pa': 'ਰੀਚਾਰਜ',
+    },
+    'year_1': <String, String>{
+      'en': '1 Year',
+      'hi': '1 साल',
+      'pa': '1 ਸਾਲ',
+    },
+    'years_2': <String, String>{
+      'en': '2 Years',
+      'hi': '2 साल',
+      'pa': '2 ਸਾਲ',
+    },
+    'pay_via_upi': <String, String>{
+      'en': 'Pay via UPI (GPay / PhonePe / Paytm)',
+      'hi': 'UPI से पेमेंट करें (GPay / PhonePe / Paytm)',
+      'pa': 'UPI ਰਾਹੀਂ ਪੇਮੈਂਟ ਕਰੋ (GPay / PhonePe / Paytm)',
+    },
+    'upi_utr_hint': <String, String>{
+      'en': 'Enter UPI Ref / UTR No. (optional)',
+      'hi': 'UPI Ref / UTR नंबर दर्ज करें (वैकल्पिक)',
+      'pa': 'UPI Ref / UTR ਨੰਬਰ ਭਰੋ (ਵਿਕਲਪਿਕ)',
+    },
+    'confirm_upi_recharge': <String, String>{
+      'en': 'Confirm Payment & Activate',
+      'hi': 'पेमेंट कन्फर्म करें',
+      'pa': 'ਪੇਮੈਂਟ ਕਨਫ਼ਰਮ ਕਰੋ',
+    },
+    'submit_recharge_request': <String, String>{
+      'en': 'Submit Recharge Request',
+      'hi': 'रिचार्ज रिक्वेस्ट भेजें',
+      'pa': 'ਰੀਚਾਰਜ ਬੇਨਤੀ ਭੇਜੋ',
+    },
+    'select_vehicle_recharge': <String, String>{
+      'en': 'Please select at least one vehicle.',
+      'hi': 'कृपया कम से कम एक गाड़ी चुनें।',
+      'pa': 'ਕਿਰਪਾ ਕਰਕੇ ਘੱਟੋ-ਘੱਟ ਇੱਕ ਗੱਡੀ ਚੁਣੋ।',
+    },
+    'no_upi_app': <String, String>{
+      'en': 'No UPI app found on this phone. You can still submit a recharge request below.',
+      'hi': 'इस फोन में कोई UPI ऐप नहीं मिला। आप नीचे रिक्वेस्ट भेज सकते हैं।',
+      'pa': 'ਇਸ ਫ਼ੋਨ ਵਿੱਚ ਕੋਈ UPI ਐਪ ਨਹੀਂ ਮਿਲਿਆ। ਤੁਸੀਂ ਹੇਠਾਂ ਰੀਚਾਰਜ ਬੇਨਤੀ ਭੇਜ ਸਕਦੇ ਹੋ।',
+    },
+    'expired_nudge_title': <String, String>{
+      'en': '{n} Vehicle Plan Expired',
+      'hi': '{n} गाड़ी प्लान एक्सपायर हो गया',
+      'pa': '{n} ਗੱਡੀ ਪਲਾਨ ਐਕਸਪਾਇਰ ਹੋ ਗਿਆ',
+    },
+    'expired_nudge_body': <String, String>{
+      'en': 'Recharge anytime right from inside VahanConnect so live tracking & alerts stay uninterrupted.',
+      'hi': 'बिना रुकावट ट्रैकिंग और अलर्ट के लिए सीधे ऐप से कभी भी रिचार्ज करें।',
+      'pa': 'ਬਿਨਾਂ ਰੁਕਾਵਟ ਟ੍ਰੈਕਿੰਗ ਅਤੇ ਅਲਰਟ ਲਈ ਸਿੱਧਾ ਐਪ ਤੋਂ ਕਦੇ ਵੀ ਰੀਚਾਰਜ ਕਰੋ।',
+    },
+    'later': <String, String>{
+      'en': 'Later',
+      'hi': 'बाद में',
+      'pa': 'ਬਾਅਦ ਵਿੱਚ',
+    },
+    'ai_title': <String, String>{
+      'en': 'VahanAI Assistant',
+      'hi': 'VahanAI असिस्टेंट',
+      'pa': 'VahanAI ਸਹਾਇਕ',
+    },
+    'ai_score_label': <String, String>{
+      'en': 'Free AI Fleet Score',
+      'hi': 'फ्री AI फ्लीट स्कोर',
+      'pa': 'ਮੁਫ਼ਤ AI ਫ਼ਲੀਟ ਸਕੋਰ',
+    },
+    'ai_alerts_found': <String, String>{
+      'en': 'insights',
+      'hi': 'सूचनाएं',
+      'pa': 'ਸੁਝਾਅ',
+    },
+    'ai_input_hint': <String, String>{
+      'en': 'Ask anything (e.g. "PB10 kithhe hai?", "today km")...',
+      'hi': 'कुछ भी पूछें (जैसे "आज कितने किमी चली?", "बैटरी")...',
+      'pa': 'ਕੁਝ ਵੀ ਪੁੱਛੋ (ਜਿਵੇਂ "ਗੱਡੀ ਕਿੱਥੇ ਹੈ?", "ਅੱਜ ਕਿੰਨੀ ਚੱਲੀ?")...',
+    },
+    'ai_prompt_status': <String, String>{
+      'en': 'Fleet status summary',
+      'hi': 'सभी गाड़ियों की स्थिति',
+      'pa': 'ਸਾਰੀਆਂ ਗੱਡੀਆਂ ਦਾ ਹਾਲ',
+    },
+    'ai_prompt_km': <String, String>{
+      'en': 'Today km driven',
+      'hi': 'आज कुल किमी',
+      'pa': 'ਅੱਜ ਕੁੱਲ ਕਿਲੋਮੀਟਰ',
+    },
+    'ai_prompt_safety': <String, String>{
+      'en': 'Safety & alerts check',
+      'hi': 'सेफ्टी और ओवरस्पीड चेक',
+      'pa': 'ਸੇਫ਼ਟੀ ਤੇ ਓਵਰਸਪੀਡ ਚੈੱਕ',
+    },
+    'ai_prompt_waste': <String, String>{
+      'en': 'Idle waste & health',
+      'hi': 'आइडल ईंधन बर्बादी और बैटरी',
+      'pa': 'ਆਈਡਲ ਤੇਲ ਬਰਬਾਦੀ ਤੇ ਬੈਟਰੀ',
+    },
+    'ai_prompt_expiry': <String, String>{
+      'en': 'Expiring plans & docs',
+      'hi': 'एक्सपायर होने वाले प्लान',
+      'pa': 'ਐਕਸਪਾਇਰ ਹੋਣ ਵਾਲੇ ਪਲਾਨ',
+    },
   };
 
   String t(String key) {
