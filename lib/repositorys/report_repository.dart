@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:fleet_monitor/constant/api.dart';
 import 'package:fleet_monitor/constant/preferences.dart';
 import 'package:fleet_monitor/constant/preferences_key.dart';
 import 'package:fleet_monitor/models/report_model.dart';
 import 'package:fleet_monitor/networks/network_api.dart';
+import 'package:fleet_monitor/services/offline_cache.dart';
 
 class ReportRepository {
   final NetworkApi _networkApi = NetworkApi();
@@ -91,6 +94,8 @@ class ReportRepository {
     String? toDate,
     bool includeExport = false,
   }) async {
+    final cacheKey =
+        '${reportKey}_${period}_${vehicleId}_${fromDate ?? ''}_${toDate ?? ''}';
     try {
       final response = await _networkApi.sendRequest.post(
         AppUrl.reports,
@@ -112,8 +117,18 @@ class ReportRepository {
         throw Exception(apiResponse.message);
       }
 
-      return ReportResponseModel.fromJson(response.data as Map<String, dynamic>);
+      final body = response.data as Map<String, dynamic>;
+      if (!includeExport) {
+        unawaited(OfflineCache.saveReport(cacheKey, body));
+      }
+      return ReportResponseModel.fromJson(body);
     } catch (error) {
+      if (!includeExport && NetworkApi.isNetworkFailure(error)) {
+        final cached = await OfflineCache.readReport(cacheKey);
+        if (cached != null) {
+          return ReportResponseModel.fromJson(cached);
+        }
+      }
       throw Exception(NetworkApi.parseError(error));
     }
   }

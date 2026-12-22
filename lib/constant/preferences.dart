@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:developer';
 
+import 'package:fleet_monitor/services/offline_cache.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class LocalStorage {
@@ -30,6 +32,7 @@ class LocalStorage {
     await clearValue('isSubUser');
     await clearValue('viewMode');
     await clearValue('username');
+    unawaited(OfflineCache.clear());
     return true;
   }
 

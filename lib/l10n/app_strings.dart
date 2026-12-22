@@ -1715,6 +1715,166 @@ class AppStrings {
       'hi': 'रुकी',
       'pa': 'ਰੁਕੀ',
     },
+    'export_pdf': <String, String>{
+      'en': 'Export PDF',
+      'hi': 'PDF डाउनलोड / शेयर करें',
+      'pa': 'PDF ਸ਼ੇਅਰ ਕਰੋ',
+    },
+    'fleet_overview': <String, String>{
+      'en': 'Fleet Overview',
+      'hi': 'फ्लीट ओवरव्यू',
+      'pa': 'ਫ਼ਲੀਟ ਓਵਰਵਿਊ',
+    },
+    'fleet_overview_sub': <String, String>{
+      'en': 'Tap a status to see those vehicles on the map',
+      'hi': 'मैप पर गाड़ियां देखने के लिए किसी स्टेटस पर टैप करें',
+      'pa': 'ਮੈਪ ਤੇ ਗੱਡੀਆਂ ਦੇਖਣ ਲਈ ਕਿਸੇ ਸਟੇਟਸ ਤੇ ਟੈਪ ਕਰੋ',
+    },
+    'no_vehicles_yet': <String, String>{
+      'en': 'No vehicles yet',
+      'hi': 'अभी कोई गाड़ी नहीं है',
+      'pa': 'ਹਾਲੇ ਕੋਈ ਗੱਡੀ ਨਹੀਂ ਹੈ',
+    },
+    'overspeed': <String, String>{
+      'en': 'Overspeed',
+      'hi': 'ओवरस्पीड',
+      'pa': 'ਓਵਰਸਪੀਡ',
+    },
+    'all_vehicles': <String, String>{
+      'en': 'All Vehicles',
+      'hi': 'सभी गाड़ियां',
+      'pa': 'ਸਾਰੀਆਂ ਗੱਡੀਆਂ',
+    },
+    'today_path': <String, String>{
+      'en': 'Today Path',
+      'hi': 'आज का रूट',
+      'pa': 'ਅੱਜ ਦਾ ਰੂਟ',
+    },
+    'share_live': <String, String>{
+      'en': 'Share Live',
+      'hi': 'लाइव लिंक शेयर',
+      'pa': 'ਲਾਈਵ ਲਿੰਕ ਸ਼ੇਅਰ',
+    },
+    'share_live_duration': <String, String>{
+      'en': 'Share Live Link Duration',
+      'hi': 'लाइव लिंक की अवधि चुनें',
+      'pa': 'ਲਾਈਵ ਲਿੰਕ ਦੀ ਮਿਆਦ ਚੁਣੋ',
+    },
+    'hours_n': <String, String>{
+      'en': '{n} Hours',
+      'hi': '{n} घंटे',
+      'pa': '{n} ਘੰਟੇ',
+    },
+    'hour_1': <String, String>{
+      'en': '1 Hour',
+      'hi': '1 घंटा',
+      'pa': '1 ਘੰਟਾ',
+    },
+    'live_share_message': <String, String>{
+      'en': 'Track {vehicle} LIVE right now:\n{url}\n(Valid for {hours}h) - VahanConnect',
+      'hi': '{vehicle} की लाइव लोकेशन देखें:\n{url}\n({hours} घंटे मान्य) - VahanConnect',
+      'pa': '{vehicle} ਦੀ ਲਾਈਵ ਲੋਕੇਸ਼ਨ ਦੇਖੋ:\n{url}\n({hours} ਘੰਟੇ ਵੈਧ) - VahanConnect',
+    },
+    'alerts_on': <String, String>{
+      'en': 'Alerts On',
+      'hi': 'अलर्ट चालू',
+      'pa': 'ਅਲਰਟ ਚਾਲੂ',
+    },
+    'alerts_off': <String, String>{
+      'en': 'Alerts Off',
+      'hi': 'अलर्ट बंद',
+      'pa': 'ਅਲਰਟ ਬੰਦ',
+    },
+    'history': <String, String>{
+      'en': 'History',
+      'hi': 'हिस्ट्री',
+      'pa': 'ਹਿਸਟਰੀ',
+    },
+    'find_car': <String, String>{
+      'en': 'Find Car',
+      'hi': 'गाड़ी खोजें',
+      'pa': 'ਗੱਡੀ ਲੱਭੋ',
+    },
+    'call_vehicle': <String, String>{
+      'en': 'Call Vehicle',
+      'hi': 'गाड़ी कॉल करें',
+      'pa': 'ਗੱਡੀ ਕਾਲ ਕਰੋ',
+    },
+    'nearby': <String, String>{
+      'en': 'Nearby',
+      'hi': 'आस-पास',
+      'pa': 'ਨੇੜੇ-ਤੇੜੇ',
+    },
+    'score': <String, String>{
+      'en': 'Score',
+      'hi': 'स्कोर',
+      'pa': 'ਸਕੋਰ',
+    },
+    'config': <String, String>{
+      'en': 'Config',
+      'hi': 'सेटिंग्स',
+      'pa': 'ਸੈਟਿੰਗਜ਼',
+    },
+    'current_location': <String, String>{
+      'en': 'CURRENT LOCATION',
+      'hi': 'मौजूदा लोकेशन',
+      'pa': 'ਮੌਜੂਦਾ ਲੋਕੇਸ਼ਨ',
+    },
+    'plan_expiry': <String, String>{
+      'en': 'Plan expiry',
+      'hi': 'प्लान एक्सपायरी',
+      'pa': 'ਪਲਾਨ ਐਕਸਪਾਇਰੀ',
+    },
+    'expiry_reminders_title': <String, String>{
+      'en': 'Renewal & Document Alerts',
+      'hi': 'रिन्यूअल और डॉक्यूमेंट अलर्ट',
+      'pa': 'ਰੀਨਿਊਅਲ ਤੇ ਡਾਕੂਮੈਂਟ ਅਲਰਟ',
+    },
+    'docs_expiring_count': <String, String>{
+      'en': '{n} document(s) due or expired',
+      'hi': '{n} डॉक्यूमेंट एक्सपायर या नजदीक',
+      'pa': '{n} ਡਾਕੂਮੈਂਟ ਐਕਸਪਾਇਰ ਜਾਂ ਨੇੜੇ',
+    },
+    'plans_expiring_count': <String, String>{
+      'en': '{n} vehicle plan(s) expiring soon',
+      'hi': '{n} गाड़ी प्लान एक्सपायर होने वाले हैं',
+      'pa': '{n} ਗੱਡੀ ਪਲਾਨ ਐਕਸਪਾਇਰ ਹੋਣ ਵਾਲੇ ਨੇ',
+    },
+    'tap_to_review': <String, String>{
+      'en': 'Tap to review',
+      'hi': 'देखने के लिए टैप करें',
+      'pa': 'ਦੇਖਣ ਲਈ ਟੈਪ ਕਰੋ',
+    },
+    'yesterday': <String, String>{
+      'en': 'Yesterday',
+      'hi': 'कल (बीता हुआ)',
+      'pa': 'ਕੱਲ੍ਹ (ਬੀਤਿਆ)',
+    },
+    'last_7_days': <String, String>{
+      'en': 'Last 7 Days',
+      'hi': 'पिछले 7 दिन',
+      'pa': 'ਪਿਛਲੇ 7 ਦਿਨ',
+    },
+    'last_30_days': <String, String>{
+      'en': 'Last 30 Days',
+      'hi': 'पिछले 30 दिन',
+      'pa': 'ਪਿਛਲੇ 30 ਦਿਨ',
+    },
+    'custom_range': <String, String>{
+      'en': 'Custom Range...',
+      'hi': 'तारीख चुनें...',
+      'pa': 'ਤਾਰੀਖ ਚੁਣੋ...',
+    },
+    'showing_rows_export': <String, String>{
+      'en': 'Showing {shown} of {total} rows · Export CSV or PDF for full list',
+      'hi': '{total} में से {shown} दिख रही हैं · पूरी लिस्ट के लिए CSV या PDF लें',
+      'pa': '{total} ਵਿੱਚੋਂ {shown} ਦਿਖ ਰਹੀਆਂ ਹਨ · ਪੂਰੀ ਲਿਸਟ ਲਈ CSV ਜਾਂ PDF ਲਓ',
+    },
+    'key_stops_n': <String, String>{
+      'en': '{n} key stops',
+      'hi': '{n} मुख्य स्टॉप',
+      'pa': '{n} ਮੁੱਖ ਸਟਾਪ',
+    },
   };
 
   String t(String key) {

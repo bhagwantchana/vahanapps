@@ -825,7 +825,9 @@ class _TripReplayScreenState extends State<TripReplayScreen>
     final strings = AppStrings.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.autoPlay ? 'Today Path' : strings.t('trip_replay')),
+        title: Text(
+          widget.autoPlay ? strings.t('today_path') : strings.t('trip_replay'),
+        ),
       ),
       body: _vehicle == null
           ? _VehiclePicker(
@@ -891,7 +893,7 @@ class _TripReplayScreenState extends State<TripReplayScreen>
                 ),
                 Text(
                   '${v.vehicleType.isNotEmpty ? v.vehicleType : 'Vehicle'}'
-                  '${_stopClusters.isNotEmpty ? ' · ${_stopClusters.length} key stops' : ''}',
+                  '${_stopClusters.isNotEmpty ? ' · ${strings.tf('key_stops_n', {'n': '${_stopClusters.length}'})}' : ''}',
                   style: TextStyle(
                     fontSize: 11,
                     color: Colors.grey.shade600,

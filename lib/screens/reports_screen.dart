@@ -12,6 +12,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:fleet_monitor/l10n/app_strings.dart';
+import 'package:fleet_monitor/services/report_pdf_builder.dart';
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key, this.initialReportKey, this.onSelectTab});
@@ -37,6 +38,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   String? _toDate;
   bool _isLoading = false;
   bool _isExporting = false;
+  bool _isPdfExporting = false;
   String _error = '';
 
   @override
@@ -120,6 +122,39 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
+  Future<void> _exportPdf() async {
+    final report = _reportData;
+    if (report == null || report.isEmpty || _isPdfExporting) return;
+
+    setState(() => _isPdfExporting = true);
+    try {
+      final strings = AppStrings.of(context);
+      final bytes = await ReportPdfBuilder.build(
+        report,
+        fallbackTitle: '${strings.t('reports')} (${_reportKey.replaceAll('_', ' ')})',
+      );
+      final dir = await getTemporaryDirectory();
+      final safeKey = _reportKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final stamp = _fromDate ?? _ymd(DateTime.now());
+      final file = File('${dir.path}/vahanconnect_${safeKey}_$stamp.pdf');
+      await file.writeAsBytes(bytes, flush: true);
+      if (!mounted) return;
+      await Share.shareXFiles(
+        <XFile>[XFile(file.path)],
+        text: 'VahanConnect PDF Report',
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppStrings.of(context).t('export_failed'))),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isPdfExporting = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final report = _reportData;
@@ -139,7 +174,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
         title: const AppLogo(),
         actions: <Widget>[
-          if (_reportData != null && !_reportData!.isEmpty)
+          if (_reportData != null && !_reportData!.isEmpty) ...<Widget>[
+            IconButton(
+              tooltip: AppStrings.of(context).t('export_pdf'),
+              icon: _isPdfExporting
+                  ? const SizedBox(
+                      height: 18,
+                      width: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primaryGreen),
+                    )
+                  : Icon(LucideIcons.fileText, color: AppTheme.primaryBlue, size: 20),
+              onPressed: _isPdfExporting ? null : _exportPdf,
+            ),
             IconButton(
               tooltip: AppStrings.of(context).t('share_report_summary'),
               icon: Icon(LucideIcons.share2, color: Theme.of(context).colorScheme.onSurface, size: 19),
@@ -153,6 +199,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 Share.share(lines.join('\n'));
               },
             ),
+          ],
           IconButton(
             icon: _isExporting
                 ? const SizedBox(
@@ -256,26 +303,26 @@ class _ReportsScreenState extends State<ReportsScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   child: Text(
-                    'Select Date Range',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                    AppStrings.of(context).t('date_range'),
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
                   ),
                 ),
-                preset('Today', now, now),
+                preset(AppStrings.of(context).t('today'), now, now),
                 preset(
-                  'Yesterday',
+                  AppStrings.of(context).t('yesterday'),
                   now.subtract(const Duration(days: 1)),
                   now.subtract(const Duration(days: 1)),
                 ),
-                preset('Last 7 Days', now.subtract(const Duration(days: 6)), now),
-                preset('Last 30 Days', now.subtract(const Duration(days: 29)), now),
+                preset(AppStrings.of(context).t('last_7_days'), now.subtract(const Duration(days: 6)), now),
+                preset(AppStrings.of(context).t('last_30_days'), now.subtract(const Duration(days: 29)), now),
                 ListTile(
                   leading: Icon(LucideIcons.calendarRange, size: 18, color: AppTheme.primaryGreen),
-                  title: const Text(
-                    'Custom Range...',
-                    style: TextStyle(fontWeight: FontWeight.w700),
+                  title: Text(
+                    AppStrings.of(context).t('custom_range'),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   onTap: () async {
                     Navigator.pop(sheetCtx);
@@ -735,7 +782,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
               child: Text(
-                'Showing 30 of ${rows.length} rows · Export CSV to view all',
+                AppStrings.of(context).tf('showing_rows_export', <String, String>{
+                  'shown': '30',
+                  'total': '${rows.length}',
+                }),
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,

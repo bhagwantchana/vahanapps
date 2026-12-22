@@ -12,6 +12,7 @@ import 'package:pretty_dio_logger/pretty_dio_logger.dart';
 bool _isConnectionError(DioException e) =>
     e.type == DioExceptionType.connectionError ||
     e.type == DioExceptionType.connectionTimeout ||
+    e.type == DioExceptionType.receiveTimeout ||
     e.error is SocketException;
 
 const Map<String, dynamic> defaultHeader = <String, dynamic>{
@@ -63,6 +64,9 @@ class NetworkApi {
   }
 
   Dio get sendRequest => _dio;
+
+  static bool isNetworkFailure(Object error) =>
+      error is DioException && _isConnectionError(error);
 
   static Options buildOptions({
     String method = 'POST',

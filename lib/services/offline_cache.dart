@@ -1,28 +1,26 @@
 import 'dart:convert';
 
 import 'package:fleet_monitor/constant/preferences.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-/// Last-good API responses, kept so a dropped connection shows the fleet as it
-/// last stood instead of an error page.
+/// Last-good API responses, kept so a dropped connection shows the fleet,
+/// alerts, recent trails, and last report instead of an error screen.
 ///
-/// These devices are watched from moving vehicles and from schools on patchy
-/// rural links, so a request failing is routine rather than exceptional. The
-/// app used to answer that with "Connection failed" and an empty list — which
-/// reads as "the tracking is broken", not "your phone lost signal for a moment".
-///
-/// It stores the RAW response body, not a serialized model. VehicleRecord has
-/// no toJson, and hand-writing one for sixty fields would drift out of step
-/// with fromJson the first time a field is added. Replaying the same bytes
-/// through the same parser cannot drift.
+/// It stores the RAW response payload rather than bespoke serializers so
+/// replaying through `fromJson` cannot drift when new server fields are added.
 class OfflineCache {
   const OfflineCache._();
 
+  static const String _keyPrefix = 'offline_';
   static const String _vehicleListKey = 'offline_vehicle_list_v1';
   static const String _vehicleTrackPrefix = 'offline_vehicle_track_v1_';
+  static const String _tripTrailPrefix = 'offline_trip_trail_v1_';
+  static const String _alertsListPrefix = 'offline_alerts_list_v1_';
+  static const String _reportPrefix = 'offline_report_v1_';
+  static const String _documentsKey = 'offline_documents_v1';
   static const String _stampSuffix = '_at';
 
-  /// Older than this and we would rather show nothing than a position from
-  /// another day. Long enough to cover an overnight app restart with no signal.
+  /// Long enough to cover an overnight app restart with weak signal.
   static const Duration maxAge = Duration(hours: 12);
 
   static Future<void> _write(String key, Map<String, dynamic> body) async {
@@ -78,10 +76,51 @@ class OfflineCache {
   static Future<Map<String, dynamic>?> readVehicleTrack(String imei) =>
       _read('$_vehicleTrackPrefix$imei');
 
-  /// Drop everything on logout — the next user must never see the previous
-  /// user's vehicles, even for the moment before their own list loads.
+  static Future<void> saveTripTrail(
+    String imei,
+    String dayKey,
+    Map<String, dynamic> body,
+  ) =>
+      _write('$_tripTrailPrefix${imei}_$dayKey', body);
+
+  static Future<Map<String, dynamic>?> readTripTrail(
+    String imei,
+    String dayKey,
+  ) =>
+      _read('$_tripTrailPrefix${imei}_$dayKey');
+
+  static Future<void> saveAlerts(String scopeKey, Map<String, dynamic> body) =>
+      _write('$_alertsListPrefix$scopeKey', body);
+
+  static Future<Map<String, dynamic>?> readAlerts(String scopeKey) =>
+      _read('$_alertsListPrefix$scopeKey');
+
+  static Future<void> saveReport(String scopeKey, Map<String, dynamic> body) =>
+      _write('$_reportPrefix$scopeKey', body);
+
+  static Future<Map<String, dynamic>?> readReport(String scopeKey) =>
+      _read('$_reportPrefix$scopeKey');
+
+  static Future<void> saveDocuments(Map<String, dynamic> body) =>
+      _write(_documentsKey, body);
+
+  static Future<Map<String, dynamic>?> readDocuments() => _read(_documentsKey);
+
+  /// Drop every cached payload on logout so the next user never sees the
+  /// previous user's vehicles, alerts, tracks, reports, or documents.
   static Future<void> clear() async {
-    await LocalStorage.clearValue(_vehicleListKey);
-    await LocalStorage.clearValue('$_vehicleListKey$_stampSuffix');
+    try {
+      final storage = await SharedPreferences.getInstance();
+      final keys = storage
+          .getKeys()
+          .where((k) => k.startsWith(_keyPrefix))
+          .toList(growable: false);
+      for (final k in keys) {
+        await storage.remove(k);
+      }
+    } catch (_) {
+      await LocalStorage.clearValue(_vehicleListKey);
+      await LocalStorage.clearValue('$_vehicleListKey$_stampSuffix');
+    }
   }
 }

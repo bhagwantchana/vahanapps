@@ -1,6 +1,10 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:fleet_monitor/constant/app_theme.dart';
+import 'package:fleet_monitor/l10n/app_strings.dart';
+import 'package:fleet_monitor/models/document_item_model.dart';
 import 'package:fleet_monitor/models/vehicle_record.dart';
+import 'package:fleet_monitor/repositorys/document_repository.dart';
+import 'package:fleet_monitor/screens/document_vault_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:fleet_monitor/widgets/dash_safety.dart';
@@ -85,7 +89,7 @@ class _OverviewDashboardState extends State<OverviewDashboard> {
 }
 
 /// Page 1 — the original status donut, byte-for-byte behaviour.
-class _FleetOverviewPage extends StatelessWidget {
+class _FleetOverviewPage extends StatefulWidget {
   const _FleetOverviewPage({
     required this.vehicles,
     required this.onOpenMap,
@@ -93,6 +97,35 @@ class _FleetOverviewPage extends StatelessWidget {
 
   final List<VehicleRecord> vehicles;
   final void Function(String filter) onOpenMap;
+
+  @override
+  State<_FleetOverviewPage> createState() => _FleetOverviewPageState();
+}
+
+class _FleetOverviewPageState extends State<_FleetOverviewPage>
+    with AutomaticKeepAliveClientMixin {
+  final DocumentRepository _docRepo = DocumentRepository();
+  List<DocumentItemModel> _dueDocs = const <DocumentItemModel>[];
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDueDocuments();
+  }
+
+  Future<void> _loadDueDocuments() async {
+    try {
+      final docs = await _docRepo.fetchDocuments(limit: 50);
+      if (!mounted) return;
+      final due = docs.where((d) => d.needsAttention).toList(growable: false);
+      setState(() => _dueDocs = due);
+    } catch (_) {
+      // Soft-fail: dashboard still renders fleet counts without error walls.
+    }
+  }
 
   // isMoving is stale-aware, so a fix minutes old can no longer raise an
   // overspeed flag — the speed it carries is not a claim about right now.
@@ -106,11 +139,108 @@ class _FleetOverviewPage extends StatelessWidget {
     return key == 'moving' ? 'running' : key;
   }
 
+  void _openExpirySheet(
+    BuildContext context,
+    List<VehicleRecord> duePlans,
+    List<DocumentItemModel> dueDocs,
+  ) {
+    final strings = AppStrings.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                strings.t('expiry_reminders_title'),
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (duePlans.isNotEmpty) ...<Widget>[
+                for (final v in duePlans.take(5))
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: CircleAvatar(
+                      radius: 16,
+                      backgroundColor: Colors.red.withValues(alpha: 0.12),
+                      child: const Icon(LucideIcons.calendar, size: 16, color: Colors.red),
+                    ),
+                    title: Text(
+                      v.displayName,
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                    ),
+                    subtitle: Text(
+                      '${strings.t('plan_expiry')}: ${v.expiryDate} (${v.expiryBadgeLabel})',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+              ],
+              if (dueDocs.isNotEmpty) ...<Widget>[
+                for (final d in dueDocs.take(5))
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: CircleAvatar(
+                      radius: 16,
+                      backgroundColor: Colors.orange.withValues(alpha: 0.14),
+                      child: const Icon(LucideIcons.fileWarning, size: 16, color: Colors.orange),
+                    ),
+                    title: Text(
+                      d.title.isNotEmpty ? d.title : d.categoryKey,
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                    ),
+                    subtitle: Text(
+                      d.isExpired
+                          ? '${d.expiryDate} · ${strings.t('subs_expired')}'
+                          : '${d.expiryDate} · ${d.daysToExpiry ?? 0}d',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+              ],
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheetCtx);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const DocumentVaultScreen(),
+                      ),
+                    );
+                  },
+                  icon: const Icon(LucideIcons.folderOpen, size: 17),
+                  label: Text(strings.t('open_documents')),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    super.build(context);
+    final strings = AppStrings.of(context);
     final theme = Theme.of(context);
     var running = 0, idle = 0, stopped = 0, offline = 0, over = 0;
-    for (final v in vehicles) {
+    final duePlans = <VehicleRecord>[];
+    for (final v in widget.vehicles) {
       switch (_bucket(v)) {
         case 'running':
           running++;
@@ -125,8 +255,9 @@ class _FleetOverviewPage extends StatelessWidget {
           idle++;
       }
       if (_isOverspeed(v)) over++;
+      if (v.showExpiryBadge) duePlans.add(v);
     }
-    final total = vehicles.length;
+    final total = widget.vehicles.length;
 
     // Pie sections in a fixed order so touch indices map back to a status.
     final order = <List<dynamic>>[
@@ -160,7 +291,7 @@ class _FleetOverviewPage extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       children: <Widget>[
         Text(
-          'Fleet Overview',
+          strings.t('fleet_overview'),
           style: TextStyle(
             fontSize: 20,
             fontWeight: FontWeight.w900,
@@ -169,7 +300,7 @@ class _FleetOverviewPage extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text(
-          'Tap a status to see those vehicles on the map',
+          strings.t('fleet_overview_sub'),
           style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
         ),
         const SizedBox(height: 18),
@@ -179,7 +310,7 @@ class _FleetOverviewPage extends StatelessWidget {
             height: 230,
             child: sections.isEmpty
                 ? Center(
-                    child: Text('No vehicles yet',
+                    child: Text(strings.t('no_vehicles_yet'),
                         style: TextStyle(color: Colors.grey.shade600)),
                   )
                 : Stack(
@@ -199,7 +330,7 @@ class _FleetOverviewPage extends StatelessWidget {
                               if (idx == null || idx < 0 || idx >= drawn.length) {
                                 return;
                               }
-                              onOpenMap(drawn[idx]);
+                              widget.onOpenMap(drawn[idx]);
                             },
                           ),
                         ),
@@ -216,7 +347,7 @@ class _FleetOverviewPage extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            'Total',
+                            strings.t('total'),
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -239,20 +370,84 @@ class _FleetOverviewPage extends StatelessWidget {
           crossAxisSpacing: 12,
           childAspectRatio: 2.6,
           children: <Widget>[
-            _tile(context, 'Running', running, AppColors.green,
-                LucideIcons.navigation, () => onOpenMap('running')),
-            _tile(context, 'Idle', idle, AppColors.orange, LucideIcons.pauseCircle,
-                () => onOpenMap('idle')),
-            _tile(context, 'Stopped', stopped, AppColors.red,
-                LucideIcons.octagon, () => onOpenMap('stopped')),
-            _tile(context, 'Offline', offline, AppColors.grey,
-                LucideIcons.wifiOff, () => onOpenMap('offline')),
-            _tile(context, 'Overspeed', over, AppColors.accent,
-                LucideIcons.gauge, () => onOpenMap('overspeed')),
-            _tile(context, 'All Vehicles', total, AppTheme.primaryBlue,
-                LucideIcons.map, () => onOpenMap('all')),
+            _tile(context, strings.t('status_moving'), running, AppColors.green,
+                LucideIcons.navigation, () => widget.onOpenMap('running')),
+            _tile(context, strings.t('status_idle'), idle, AppColors.orange,
+                LucideIcons.pauseCircle, () => widget.onOpenMap('idle')),
+            _tile(context, strings.t('status_stopped'), stopped, AppColors.red,
+                LucideIcons.octagon, () => widget.onOpenMap('stopped')),
+            _tile(context, strings.t('status_offline'), offline, AppColors.grey,
+                LucideIcons.wifiOff, () => widget.onOpenMap('offline')),
+            _tile(context, strings.t('overspeed'), over, AppColors.accent,
+                LucideIcons.gauge, () => widget.onOpenMap('overspeed')),
+            _tile(context, strings.t('all_vehicles'), total, AppTheme.primaryBlue,
+                LucideIcons.map, () => widget.onOpenMap('all')),
           ],
         ),
+        if (duePlans.isNotEmpty || _dueDocs.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 14),
+          InkWell(
+            onTap: () => _openExpirySheet(context, duePlans, _dueDocs),
+            borderRadius: BorderRadius.circular(16),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: Colors.orange.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: Colors.orange.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      LucideIcons.bellRing,
+                      size: 18,
+                      color: Colors.deepOrange,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          strings.t('expiry_reminders_title'),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: theme.colorScheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          <String>[
+                            if (_dueDocs.isNotEmpty)
+                              strings.tf('docs_expiring_count', {'n': '${_dueDocs.length}'}),
+                            if (duePlans.isNotEmpty)
+                              strings.tf('plans_expiring_count', {'n': '${duePlans.length}'}),
+                          ].join(' · '),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(LucideIcons.chevronRight, size: 18, color: Colors.grey.shade600),
+                ],
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }

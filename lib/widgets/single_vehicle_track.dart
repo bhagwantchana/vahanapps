@@ -565,18 +565,63 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   }
 
   Future<void> _shareLiveLink(VehicleRecord vehicle) async {
+    final strings = AppStrings.of(context);
     final label = vehicle.displayName.isEmpty ? 'Vehicle' : vehicle.displayName;
+    final hours = await showModalBottomSheet<int>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetCtx) {
+        Widget durationOption(String title, int h) => ListTile(
+              leading: Icon(LucideIcons.clock3, size: 18, color: AppTheme.primaryBlue),
+              title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+              trailing: const Icon(LucideIcons.share2, size: 16),
+              onTap: () => Navigator.pop(sheetCtx, h),
+            );
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 16, 12, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: Text(
+                    strings.t('share_live_duration'),
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                  ),
+                ),
+                durationOption(strings.t('hour_1'), 1),
+                durationOption(strings.tf('hours_n', {'n': '4'}), 4),
+                durationOption(strings.tf('hours_n', {'n': '12'}), 12),
+                durationOption(strings.tf('hours_n', {'n': '24'}), 24),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (hours == null || !mounted) return;
     try {
-      final url = await _trackRepository.createLiveShare(vehicleId: vehicle.id);
+      final url = await _trackRepository.createLiveShare(
+        vehicleId: vehicle.id,
+        hours: hours,
+      );
       if (!mounted || url.isEmpty) return;
       await Share.share(
-        'Track $label LIVE right now:\n$url\n\n'
-        '(Link 4 ghante chalega) — VahanConnect',
+        strings.tf('live_share_message', <String, String>{
+          'vehicle': label,
+          'url': url,
+          'hours': '$hours',
+        }),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppStrings.of(context).tf('link_failed', {'error': e.toString().replaceFirst('Exception: ', '')}))),
+        SnackBar(content: Text(strings.tf('link_failed', {'error': e.toString().replaceFirst('Exception: ', '')}))),
       );
     }
   }
@@ -1774,7 +1819,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                           const SizedBox(width: 5),
                           Flexible(
                             child: Text(
-                              'Plan expiry: ${_formatExpiryDateOnly(vehicle)}'
+                              '${AppStrings.of(context).t('plan_expiry')}: ${_formatExpiryDateOnly(vehicle)}'
                               '${vehicle.expiryBadgeLabel.isNotEmpty ? ' · ${vehicle.expiryBadgeLabel}' : ''}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1818,9 +1863,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                         color: AppTheme.primaryBlue,
                       ),
                       const SizedBox(width: 6),
-                      const Text(
-                        'CURRENT LOCATION',
-                        style: TextStyle(
+                      Text(
+                        AppStrings.of(context).t('current_location'),
+                        style: const TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w900,
                           letterSpacing: 0.7,
@@ -1862,11 +1907,44 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                       const SizedBox(width: 5),
                       Expanded(
                         child: Text(
-                          'Updated ${vehicle.lastUpdateLabel}',
+                          '${AppStrings.of(context).t('updated_label')} ${vehicle.lastUpdateLabel}',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
                             color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () => _shareLiveLink(vehicle),
+                        borderRadius: BorderRadius.circular(20),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primaryGreen.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              const Icon(
+                                LucideIcons.send,
+                                size: 11,
+                                color: AppTheme.primaryGreen,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                AppStrings.of(context).t('share_live'),
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.primaryGreen,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -2133,13 +2211,16 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     VehicleRecord vehicle,
     VehicleSettingsModel settings,
   ) {
+    final strings = AppStrings.of(context);
     final actions = <Widget>[
       if (settings.allowNotifications == 1)
         _buildFixedActionButton(
           icon: settings.notificationEnabled == 1
               ? LucideIcons.bell
               : LucideIcons.bellOff,
-          label: settings.notificationEnabled == 1 ? 'Alerts On' : 'Alerts Off',
+          label: settings.notificationEnabled == 1
+              ? strings.t('alerts_on')
+              : strings.t('alerts_off'),
           color: settings.notificationEnabled == 1
               ? AppTheme.primaryGreen
               : Colors.red,
@@ -2148,7 +2229,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
       if (settings.allowHistory == 1)
         _buildFixedActionButton(
           icon: Icons.route_rounded,
-          label: 'Today Path',
+          label: strings.t('today_path'),
           color: AppTheme.primaryGreen,
           onTap: () => _openHistory(vehicle, autoPlay: true),
         ),
@@ -2157,7 +2238,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
           icon: vehicle.isImmobilized ? LucideIcons.unlock : LucideIcons.lock,
           label: vehicle.isImmobilizerBusy
               ? 'Pending...'
-              : (vehicle.isImmobilized ? 'Engine Start' : 'Engine Stop'),
+              : (vehicle.isImmobilized
+                  ? strings.t('engine_start')
+                  : strings.t('engine_stop')),
           color: vehicle.isImmobilizerBusy
               ? Colors.orange
               : (vehicle.isImmobilized ? AppTheme.primaryGreen : Colors.red),
@@ -2171,52 +2254,52 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
       if (settings.allowHistory == 1)
         _buildFixedActionButton(
           icon: LucideIcons.history,
-          label: 'History',
+          label: strings.t('history'),
           color: AppTheme.primaryBlue,
           onTap: () => _openHistory(vehicle),
         ),
       if (_timeline.isNotEmpty)
         _buildFixedActionButton(
           icon: LucideIcons.calendarClock,
-          label: AppStrings.of(context).t('today_journey'),
+          label: strings.t('today_journey'),
           color: AppTheme.primaryBlue,
           onTap: () => _openTodaySheet(vehicle),
         ),
       if (settings.allowHistory == 1)
         _buildFixedActionButton(
           icon: LucideIcons.fileSearch,
-          label: 'Where was it?',
+          label: strings.t('where_was_it'),
           color: AppTheme.primaryBlue,
           onTap: () => _openPositionCertificate(vehicle),
         ),
       _buildFixedActionButton(
         icon: LucideIcons.share2,
-        label: 'Share Live',
+        label: strings.t('share_live'),
         color: AppTheme.primaryBlue,
         onTap: () => _shareLiveLink(vehicle),
       ),
       _buildFixedActionButton(
         icon: LucideIcons.navigation,
-        label: 'Find Car',
+        label: strings.t('find_car'),
         color: AppTheme.primaryBlue,
         onTap: () => _findMyCar(vehicle),
       ),
       if (settings.canCallVehicle)
         _buildFixedActionButton(
           icon: LucideIcons.phoneCall,
-          label: 'Call Vehicle',
+          label: strings.t('call_vehicle'),
           color: AppTheme.primaryBlue,
           onTap: () => _callVehicle(vehicle, settings),
         ),
       _buildFixedActionButton(
         icon: LucideIcons.fuel,
-        label: 'Nearby',
+        label: strings.t('nearby'),
         color: AppTheme.primaryGreen,
         onTap: () => _openNearbyPois(vehicle),
       ),
       _buildFixedActionButton(
         icon: LucideIcons.gauge,
-        label: 'Score',
+        label: strings.t('score'),
         color: AppTheme.primaryGreen,
         onTap: () => Navigator.push(
           context,
@@ -2228,14 +2311,14 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
       if (settings.allowConfig == 1)
         _buildFixedActionButton(
           icon: LucideIcons.settings,
-          label: 'Config',
+          label: strings.t('config'),
           color: Colors.grey.shade700,
           onTap: () => _showConfigModal(vehicle),
         ),
       if (settings.allowDocuments == 1)
         _buildFixedActionButton(
           icon: LucideIcons.folderOpen,
-          label: 'Documents',
+          label: strings.t('drawer_documents'),
           color: Colors.deepPurple,
           onTap: () => _openDocuments(vehicle),
         ),

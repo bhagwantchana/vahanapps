@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:fleet_monitor/constant/api.dart';
 import 'package:fleet_monitor/constant/preferences.dart';
 import 'package:fleet_monitor/constant/preferences_key.dart';
 import 'package:fleet_monitor/models/alert_model.dart';
 import 'package:fleet_monitor/networks/network_api.dart';
+import 'package:fleet_monitor/services/offline_cache.dart';
 
 class AlertsRepository {
   final NetworkApi _networkApi = NetworkApi();
@@ -19,6 +22,7 @@ class AlertsRepository {
     int limit = 20,
     int offset = 0,
   }) async {
+    final scopeKey = '${vehicleId ?? 0}_${isRead ?? -1}_${(alertType ?? '').trim()}';
     try {
       final queryParameters = <String, dynamic>{
         'limit': limit,
@@ -43,8 +47,18 @@ class AlertsRepository {
         throw Exception(apiResponse.message);
       }
 
-      return AlertListModel.fromJson(response.data as Map<String, dynamic>);
+      final body = response.data as Map<String, dynamic>;
+      if (offset == 0) {
+        unawaited(OfflineCache.saveAlerts(scopeKey, body));
+      }
+      return AlertListModel.fromJson(body);
     } catch (error) {
+      if (offset == 0 && NetworkApi.isNetworkFailure(error)) {
+        final cached = await OfflineCache.readAlerts(scopeKey);
+        if (cached != null) {
+          return AlertListModel.fromJson(cached);
+        }
+      }
       throw Exception(NetworkApi.parseError(error));
     }
   }

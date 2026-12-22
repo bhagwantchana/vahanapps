@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
@@ -9,6 +10,7 @@ import 'package:fleet_monitor/models/single_track_model.dart';
 import 'package:fleet_monitor/models/vehicle_track_point.dart';
 import 'package:fleet_monitor/models/vehicle_settings_model.dart';
 import 'package:fleet_monitor/networks/network_api.dart';
+import 'package:fleet_monitor/services/offline_cache.dart';
 import 'package:flutter/foundation.dart';
 
 class SingleTrackRepository {
@@ -50,10 +52,34 @@ class SingleTrackRepository {
         throw Exception(apiResponse.message);
       }
 
-      return SingleTrackModel.fromJson(response.data as Map<String, dynamic>);
+      final body = response.data as Map<String, dynamic>;
+      unawaited(OfflineCache.saveVehicleTrack(imei, body));
+      return SingleTrackModel.fromJson(body);
     } catch (error) {
+      if (NetworkApi.isNetworkFailure(error)) {
+        final cached = await OfflineCache.readVehicleTrack(imei);
+        if (cached != null) {
+          return SingleTrackModel.fromJson(cached);
+        }
+      }
       throw Exception(NetworkApi.parseError(error));
     }
+  }
+
+  List<VehicleTrackPoint> _parseTrackPoints(Map<String, dynamic> data) {
+    final points = <VehicleTrackPoint>[];
+    final rawData = data['data'];
+    if (rawData is List) {
+      for (final item in rawData) {
+        if (item is Map<String, dynamic>) {
+          final point = VehicleTrackPoint.fromJson(item);
+          if (point.hasPoint) {
+            points.add(point);
+          }
+        }
+      }
+    }
+    return points;
   }
 
   Future<List<VehicleTrackPoint>> fetchTripHistoryTrail({
@@ -61,6 +87,8 @@ class SingleTrackRepository {
     required DateTime from,
     required DateTime to,
   }) async {
+    final dayKey =
+        '${from.year}-${from.month}-${from.day}_${to.year}-${to.month}-${to.day}';
     try {
       final response = await _networkApi.sendRequest.post(
         AppUrl.tripHistory,
@@ -80,20 +108,15 @@ class SingleTrackRepository {
       }
 
       final data = response.data as Map<String, dynamic>;
-      final points = <VehicleTrackPoint>[];
-      final rawData = data['data'];
-      if (rawData is List) {
-        for (final item in rawData) {
-          if (item is Map<String, dynamic>) {
-            final point = VehicleTrackPoint.fromJson(item);
-            if (point.hasPoint) {
-              points.add(point);
-            }
-          }
+      unawaited(OfflineCache.saveTripTrail(imei, dayKey, data));
+      return _parseTrackPoints(data);
+    } catch (error) {
+      if (NetworkApi.isNetworkFailure(error)) {
+        final cached = await OfflineCache.readTripTrail(imei, dayKey);
+        if (cached != null) {
+          return _parseTrackPoints(cached);
         }
       }
-      return points;
-    } catch (error) {
       throw Exception(NetworkApi.parseError(error));
     }
   }

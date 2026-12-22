@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:fleet_monitor/constant/api.dart';
 import 'package:fleet_monitor/constant/preferences.dart';
 import 'package:fleet_monitor/constant/preferences_key.dart';
 import 'package:fleet_monitor/models/document_item_model.dart';
 import 'package:fleet_monitor/networks/network_api.dart';
+import 'package:fleet_monitor/services/offline_cache.dart';
 
 class DocumentRepository {
   final NetworkApi _networkApi = NetworkApi();
@@ -19,6 +22,11 @@ class DocumentRepository {
     int limit = 50,
     int offset = 0,
   }) async {
+    final isUnfiltered =
+        vehicleId == null &&
+        ownerType.trim().isEmpty &&
+        aiStatus.trim().isEmpty &&
+        offset == 0;
     try {
       final response = await _networkApi.sendRequest.get(
         AppUrl.documents,
@@ -37,17 +45,31 @@ class DocumentRepository {
         throw Exception(apiResponse.message);
       }
 
-      final rawList = response.data is Map<String, dynamic>
-          ? (response.data['data'] as List? ?? const <dynamic>[])
-          : const <dynamic>[];
-
-      return rawList
-          .whereType<Map<String, dynamic>>()
-          .map(DocumentItemModel.fromJson)
-          .toList();
+      final rawBody = response.data;
+      if (isUnfiltered && rawBody is Map<String, dynamic>) {
+        unawaited(OfflineCache.saveDocuments(rawBody));
+      }
+      return _parseDocuments(rawBody);
     } catch (error) {
+      if (isUnfiltered && NetworkApi.isNetworkFailure(error)) {
+        final cached = await OfflineCache.readDocuments();
+        if (cached != null) {
+          return _parseDocuments(cached);
+        }
+      }
       throw Exception(NetworkApi.parseError(error));
     }
+  }
+
+  List<DocumentItemModel> _parseDocuments(dynamic rawBody) {
+    final rawList = rawBody is Map<String, dynamic>
+        ? (rawBody['data'] as List? ?? const <dynamic>[])
+        : const <dynamic>[];
+
+    return rawList
+        .whereType<Map<String, dynamic>>()
+        .map(DocumentItemModel.fromJson)
+        .toList();
   }
 
   Future<DocumentItemModel> uploadDocument({

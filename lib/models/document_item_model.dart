@@ -64,15 +64,34 @@ class DocumentItemModel {
     );
   }
 
-  bool get isExpired {
-    final parsed = DateTime.tryParse(expiryDate);
-    if (parsed == null) {
-      return false;
+  DateTime? get expiryDateValue {
+    final raw = expiryDate.trim();
+    if (raw.isEmpty || raw.startsWith('0000')) {
+      return null;
     }
+    return DateTime.tryParse(raw.contains('T') ? raw : raw.replaceFirst(' ', 'T'));
+  }
+
+  int? get daysToExpiry {
+    final parsed = expiryDateValue;
+    if (parsed == null) return null;
     final today = DateTime.now();
     final cutoff = DateTime(today.year, today.month, today.day);
-    return parsed.isBefore(cutoff);
+    final expDay = DateTime(parsed.year, parsed.month, parsed.day);
+    return expDay.difference(cutoff).inDays;
   }
+
+  bool get isExpired {
+    final d = daysToExpiry;
+    return d != null && d < 0;
+  }
+
+  bool get isExpiringSoon {
+    final d = daysToExpiry;
+    return d != null && d >= 0 && d <= 30;
+  }
+
+  bool get needsAttention => isExpired || isExpiringSoon;
 
   String get ownerTypeLabel {
     switch (ownerType) {
