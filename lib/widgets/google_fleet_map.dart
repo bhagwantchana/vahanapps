@@ -41,6 +41,7 @@ class GoogleFleetMap extends StatefulWidget {
     this.fitKey,
     this.recenterTick = 0,
     this.followVehicleId,
+    this.followedStatusOverride,
     this.trailPoints = const <LatLng>[],
     this.trailSpeeds = const <double>[],
     this.stops = const <MapStopPin>[],
@@ -65,6 +66,11 @@ class GoogleFleetMap extends StatefulWidget {
   /// vehicle (until the user pans, then resumes) and [trailPoints] draws its
   /// route line — the same live-tracking behaviour as the web map.
   final int? followVehicleId;
+
+  /// Optional externally smoothed status key (`moving` | `idle` | `stopped` |
+  /// `offline`) for [followVehicleId], so the single-vehicle map marker and
+  /// the summary card directly beneath it stay 100% locked to the same status.
+  final String? followedStatusOverride;
 
   /// Route/trail polyline points (single-vehicle mode). Empty = no line.
   final List<LatLng> trailPoints;
@@ -261,6 +267,7 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
   // markers ease between fixes (#2) and running cars breathe a status glow (#1).
   static const int _fleetAnimMax = 25;
   final Map<int, LatLng> _renderedFleet = <int, LatLng>{};
+  final Map<int, String> _renderedFleetStatus = <int, String>{};
 
   /// Per-vehicle playback for the FLEET map. The single-vehicle view has had
   /// curved motion and eased heading for a while; this map — the one the
@@ -270,6 +277,13 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
   final Map<int, List<MotionFix>> _fleetQueues = <int, List<MotionFix>>{};
   final Map<int, int> _fleetPlayMs = <int, int>{};
   final Map<int, double> _fleetBearing = <int, double>{};
+  final Map<int, LatLng> _fleetCoastAnchor = <int, LatLng>{};
+  final Map<int, int> _fleetCoastStartMs = <int, int>{};
+  final Map<int, double> _fleetSegMps = <int, double>{};
+  final Map<int, LatLng> _fleetReconcilePos = <int, LatLng>{};
+  final Map<int, int> _fleetReconcileAtMs = <int, int>{};
+  final Map<int, LatLng> _fleetLastForwardPos = <int, LatLng>{};
+  final Map<int, int> _fleetBackslideHoldMs = <int, int>{};
   int? _fleetLastWallMs;
   Timer? _fleetTimer;
 
@@ -350,6 +364,7 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
   static const double _pushMinDegrees = 0.25;
   LatLng? _pushedPos;
   double? _pushedBearing;
+  String? _pushedStatus;
 
   /// Map bearing at the last push. The followed car's on-screen rotation is
   /// heading minus this, so the map turning under a STOPPED vehicle changes how
@@ -368,14 +383,11 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
   // behind — the opposite complaint), we keep it rolling on its last heading
   // and speed while the queue is dry, and slide it back onto the truth when the
   // next fix lands.
-  int _coastStartMs = 0;
-  LatLng? _coastAnchor;
   // No-backslide guard: the last position actually DRAWN, and since when we
   // have been holding it against a backward correction.
   LatLng? _lastForwardDrawn;
   int _backslideHoldSinceMs = 0;
   double _coastBearing = 0;
-  double _coastMps = 0;
 
   /// Leftover correction from the last coast, decaying to zero.
   double _reconcileLat = 0;
@@ -435,6 +447,14 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
     });
     WidgetsBinding.instance.addObserver(this);
     _preloadFallback();
+    if (widget.followVehicleId != null) {
+      _enqueueFollowFix();
+    } else {
+      for (final v in _visible) {
+        _enqueueFleetFix(v);
+      }
+    }
+    _rebuildTrail();
     _refreshMarkers();
     // ~12 fps driver for the fleet ease + running-pulse (gated to small fleets).
     _fleetTimer =
@@ -475,6 +495,24 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
           (meters / secs) * 3.6 > 220) {
         return;
       }
+      if (v.speed <= 3 && meters < 8.0) {
+        return;
+      }
+    }
+    if (q.length >= 2) {
+      final prev = q[q.length - 2];
+      final mid = q.last;
+      final play = _fleetPlayMs[v.id];
+      if (play == null || play <= prev.ts) {
+        final relaxed = relaxMiddleSpur(
+          MotionPoint(prev.lat, prev.lng),
+          MotionPoint(mid.lat, mid.lng),
+          MotionPoint(v.latitude, v.longitude),
+        );
+        if (relaxed != null) {
+          q[q.length - 1] = MotionFix(relaxed.lat, relaxed.lng, mid.ts);
+        }
+      }
     }
     if (q.isNotEmpty) _noteFixInterval(v.tsEpochMs - q.last.ts);
     q.add(MotionFix(v.latitude, v.longitude, v.tsEpochMs));
@@ -500,6 +538,11 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
     var changed = false;
 
     for (final v in list) {
+      final st = _status(v);
+      if (_renderedFleetStatus[v.id] != st) {
+        _renderedFleetStatus[v.id] = st;
+        changed = true;
+      }
       _enqueueFleetFix(v);
       final q = _fleetQueues[v.id];
       if (q == null || q.isEmpty) continue;
@@ -513,15 +556,25 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
         continue;
       }
 
-      // Same playback clock the follow view uses: paced by DEVICE fix time,
-      // held a cushion behind live, and allowed to catch up so a lag can never
-      // become permanent.
-      var play = _fleetPlayMs[v.id] ?? (q.last.ts - _cushionMs);
+      final prevPos = _renderedFleet[v.id];
+      final prevBearing = _fleetBearing[v.id];
+      // Play all confirmed fixes up to q.last.ts — never extrapolate off-road
+      // past confirmed GPS points. Seed at q[q.length - 2].ts so the car glides
+      // smoothly across the newly completed segment at 1.0x pace.
+      final upper = q.last.ts;
+      final prevFixTs = q[q.length - 2].ts;
+      var play = _fleetPlayMs[v.id] ??
+          ((upper - prevFixTs <= kMaxLagMs) ? prevFixTs : upper);
+
+      _fleetCoastAnchor.remove(v.id);
+      _fleetCoastStartMs.remove(v.id);
+
       play = advancePlaybackClock(
         playMs: play,
         dtMs: dt,
-        upperMs: q.last.ts - _cushionMs,
+        upperMs: upper,
         floorMs: q.first.ts,
+        softLanding: v.isMoving && v.speed >= 4,
       );
       _fleetPlayMs[v.id] = play;
 
@@ -532,10 +585,11 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
       final a = q[i];
       final b = q[i + 1 < q.length ? i + 1 : i];
 
+      LatLng nextPos;
       if (b.ts <= a.ts) {
-        _renderedFleet[v.id] = LatLng(b.lat, b.lng);
+        nextPos = LatLng(b.lat, b.lng);
       } else if ((a.lat - b.lat).abs() > 0.02 || (a.lng - b.lng).abs() > 0.02) {
-        _renderedFleet[v.id] = LatLng(b.lat, b.lng); // teleport → snap
+        nextPos = LatLng(b.lat, b.lng); // teleport → snap
         _fleetPlayMs[v.id] = b.ts;
       } else {
         final f = ((play - a.ts) / (b.ts - a.ts)).clamp(0.0, 1.0);
@@ -544,28 +598,62 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
         final p0 = i > 0 ? q[i - 1] : a;
         final p3 = (i + 2) < q.length ? q[i + 2] : b;
         final p = catmullRom(p0, a, b, p3, f, maxDeviationMeters: kRoadLaneGuardMeters);
-        _renderedFleet[v.id] = LatLng(p.lat, p.lng);
+        nextPos = LatLng(p.lat, p.lng);
+
+        final segDist = distanceMeters(a.lat, a.lng, b.lat, b.lng);
+        final pace = segDist / ((b.ts - a.ts) / 1000.0);
+        if (pace.isFinite && pace >= 0 && pace < 60) {
+          _fleetSegMps[v.id] = pace;
+        }
 
         // Heading from real movement via exact spline tangent, eased smoothly.
-        if (distanceMeters(a.lat, a.lng, b.lat, b.lng) > 1.5) {
+        if (segDist > 1.5) {
           final target = catmullRomTangentHeading(p0, a, b, p3, f);
           final cur = _fleetBearing[v.id];
-          _fleetBearing[v.id] = cur == null
+          final nextBearing = cur == null
               ? target
               : lerpAngle(cur, target, (dt / 240).clamp(0.0, 1.0));
+          _fleetBearing[v.id] = nextBearing;
+          if (prevBearing == null ||
+              angleDeltaDegrees(prevBearing, nextBearing) >= 0.25) {
+            changed = true;
+          }
         }
+      }
+
+      nextPos = _fleetNoBackslide(
+        v.id,
+        _withFleetReconcile(v.id, nextPos.latitude, nextPos.longitude, nowWall),
+        _fleetBearing[v.id],
+        nowWall,
+      );
+
+      if (prevPos == null ||
+          distanceMeters(prevPos.latitude, prevPos.longitude,
+                  nextPos.latitude, nextPos.longitude) >=
+              0.12) {
+        _renderedFleet[v.id] = nextPos;
+        changed = true;
       }
 
       while (q.length > 2 && q[1].ts <= play) {
         q.removeAt(0);
       }
-      changed = true;
     }
 
-    _renderedFleet.removeWhere((id, _) => !list.any((v) => v.id == id));
-    _fleetQueues.removeWhere((id, _) => !list.any((v) => v.id == id));
-    _fleetPlayMs.removeWhere((id, _) => !list.any((v) => v.id == id));
-    _fleetBearing.removeWhere((id, _) => !list.any((v) => v.id == id));
+    final visibleIds = <int>{for (final v in list) v.id};
+    _renderedFleet.removeWhere((id, _) => !visibleIds.contains(id));
+    _renderedFleetStatus.removeWhere((id, _) => !visibleIds.contains(id));
+    _fleetQueues.removeWhere((id, _) => !visibleIds.contains(id));
+    _fleetPlayMs.removeWhere((id, _) => !visibleIds.contains(id));
+    _fleetBearing.removeWhere((id, _) => !visibleIds.contains(id));
+    _fleetCoastAnchor.removeWhere((id, _) => !visibleIds.contains(id));
+    _fleetCoastStartMs.removeWhere((id, _) => !visibleIds.contains(id));
+    _fleetSegMps.removeWhere((id, _) => !visibleIds.contains(id));
+    _fleetReconcilePos.removeWhere((id, _) => !visibleIds.contains(id));
+    _fleetReconcileAtMs.removeWhere((id, _) => !visibleIds.contains(id));
+    _fleetLastForwardPos.removeWhere((id, _) => !visibleIds.contains(id));
+    _fleetBackslideHoldMs.removeWhere((id, _) => !visibleIds.contains(id));
     // Rebuild on real movement ONLY. The old "breathing pulse" also rebuilt
     // every ~240 ms with a DIFFERENT bitmap per frame for moving vehicles —
     // and swapping a Google marker's icon redraws it, which on real phones
@@ -574,6 +662,65 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
     if (changed) {
       _refreshMarkers();
     }
+  }
+
+  LatLng _withFleetReconcile(int id, double lat, double lng, int nowMs) {
+    final recAt = _fleetReconcileAtMs[id];
+    final recPos = _fleetReconcilePos[id];
+    if (recAt == null || recPos == null) return LatLng(lat, lng);
+    final f = reconcileFactor(nowMs - recAt);
+    if (f <= 0) {
+      _fleetReconcileAtMs.remove(id);
+      _fleetReconcilePos.remove(id);
+      return LatLng(lat, lng);
+    }
+    return LatLng(
+      lat + (recPos.latitude - lat) * f,
+      lng + (recPos.longitude - lng) * f,
+    );
+  }
+
+  LatLng _fleetNoBackslide(
+    int id,
+    LatLng candidate,
+    double? bearing,
+    int nowMs,
+  ) {
+    final last = _fleetLastForwardPos[id];
+    if (last == null || bearing == null) {
+      _fleetLastForwardPos[id] = candidate;
+      _fleetBackslideHoldMs.remove(id);
+      return candidate;
+    }
+    final d = distanceMeters(
+      last.latitude,
+      last.longitude,
+      candidate.latitude,
+      candidate.longitude,
+    );
+    if (d < 1.0) return candidate;
+    final stepBearing = bearingDegrees(
+      last.latitude,
+      last.longitude,
+      candidate.latitude,
+      candidate.longitude,
+    );
+    var diff = (stepBearing - bearing).abs() % 360;
+    if (diff > 180) diff = 360 - diff;
+    final isBackward = diff > 100 && d < 120;
+    if (!isBackward) {
+      _fleetLastForwardPos[id] = candidate;
+      _fleetBackslideHoldMs.remove(id);
+      return candidate;
+    }
+    final holdSince = _fleetBackslideHoldMs[id] ?? nowMs;
+    _fleetBackslideHoldMs[id] = holdSince;
+    if (nowMs - holdSince < 2700) {
+      return last;
+    }
+    _fleetLastForwardPos[id] = candidate;
+    _fleetBackslideHoldMs.remove(id);
+    return candidate;
   }
 
   @override
@@ -588,6 +735,37 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
   @override
   void didUpdateWidget(covariant GoogleFleetMap oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // Start/stop the follow ticker + reset the playback buffer as follow mode
+    // (or the followed vehicle) changes.
+    if (oldWidget.followVehicleId != widget.followVehicleId) {
+      _fixQueue.clear();
+      _playMs = null;
+      _lastWallMs = null;
+      _followRendered = null;
+      _followBearing = null;
+      _renderBearing = null;
+      _pushedPos = null;
+      _pushedBearing = null;
+      _pushedStatus = null;
+      _lastForwardDrawn = null;
+      _backslideHoldSinceMs = 0;
+      _reconcileAtMs = 0;
+      if (widget.followVehicleId != null) {
+        if (!_glide.isAnimating) _glide.repeat();
+      } else {
+        _glide.stop();
+      }
+    }
+    // Buffer every fresh fix BEFORE refreshing markers so markers never flash a
+    // raw coordinate ahead of the smooth playback queue.
+    if (widget.followVehicleId != null) {
+      _enqueueFollowFix();
+    } else {
+      for (final v in _visible) {
+        _enqueueFleetFix(v);
+      }
+    }
+    _rebuildTrail();
     _refreshMarkers();
     if (oldWidget.focusVehicleId != widget.focusVehicleId) {
       unawaited(_centerOnFocus());
@@ -602,24 +780,6 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
         unawaited(_fitToFleet());
       }
     }
-    // Start/stop the follow ticker + reset the playback buffer as follow mode
-    // (or the followed vehicle) changes.
-    if (oldWidget.followVehicleId != widget.followVehicleId) {
-      _fixQueue.clear();
-      _playMs = null;
-      _lastWallMs = null;
-      _followRendered = null;
-      _followBearing = null;
-      _renderBearing = null;
-      if (widget.followVehicleId != null) {
-        if (!_glide.isAnimating) _glide.repeat();
-      } else {
-        _glide.stop();
-      }
-    }
-    // Buffer every fresh fix for the single-vehicle playback.
-    if (widget.followVehicleId != null) _enqueueFollowFix();
-    _rebuildTrail();
   }
 
   void _enqueueFollowFix() {
@@ -663,6 +823,21 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
       // ignore GPS multipath drift under 8 meters so the marker doesn't creep into roadside buildings.
       if (v.speed <= 3 && meters < 8.0) {
         return;
+      }
+    }
+    if (_fixQueue.length >= 2) {
+      final prev = _fixQueue[_fixQueue.length - 2];
+      final mid = _fixQueue.last;
+      if (_playMs == null || _playMs! <= prev.ts) {
+        final relaxed = relaxMiddleSpur(
+          MotionPoint(prev.lat, prev.lng),
+          MotionPoint(mid.lat, mid.lng),
+          MotionPoint(v.latitude, v.longitude),
+        );
+        if (relaxed != null) {
+          _fixQueue[_fixQueue.length - 1] =
+              _Fix(relaxed.lat, relaxed.lng, mid.ts);
+        }
       }
     }
     if (_fixQueue.isNotEmpty) _noteFixInterval(ts - _fixQueue.last.ts);
@@ -729,14 +904,21 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
   /// The DRAWN status: smoothed, so the icon cannot flap green/orange as
   /// slow traffic wobbles across the 5 km/h moving threshold (the filmed
   /// "blink"). Counts and filters elsewhere still use the raw statusKey.
-  String _status(VehicleRecord v) => _statusSmoother.shownFor(
-        v.id,
-        v.statusKey,
-        DateTime.now().millisecondsSinceEpoch,
-        holdMs: 5000,
-        instant: !v.engineOn || v.speed <= 1 || v.speed >= 12,
-        instantOnKeyTransitions: true,
-      );
+  String _status(VehicleRecord v) {
+    if (widget.followVehicleId == v.id &&
+        widget.followedStatusOverride != null &&
+        widget.followedStatusOverride!.isNotEmpty) {
+      return widget.followedStatusOverride!;
+    }
+    return _statusSmoother.shownFor(
+      v.id,
+      v.statusKey,
+      DateTime.now().millisecondsSinceEpoch,
+      holdMs: 10000,
+      instant: false,
+      instantOnKeyTransitions: true,
+    );
+  }
 
   Color _statusColor(String status) {
     switch (status) {
@@ -831,26 +1013,25 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
       bool selected) async {
     final shadow = _statusColor(status);
     Uint8List? raw;
-    final candidates = <String>[
-      if (iconUrl.isNotEmpty) _statusIconUrl(iconUrl, status),
-      if (iconUrl.isNotEmpty) iconUrl,
-    ];
-    for (final url in candidates) {
-      if (url.isEmpty) continue;
+    final statusVariantUrl =
+        iconUrl.isNotEmpty ? _statusIconUrl(iconUrl, status) : '';
+    if (statusVariantUrl.isNotEmpty) {
       try {
         final resp = await _dio.get<List<int>>(
-          url,
+          statusVariantUrl,
           options: Options(responseType: ResponseType.bytes),
         );
         final data = resp.data;
         if (data != null && data.isNotEmpty) {
           raw = Uint8List.fromList(data);
-          break;
         }
       } catch (_) {}
     }
-    // Icon still downloading (or missing on the server) — show a status-coloured
-    // chevron rather than the folded-map asset the old fallback used.
+    // Never fall back to the base `iconUrl` (`car.png`), because the base asset
+    // is bright BLUE — caching a blue car under `stopped`/`moving`/`idle` makes
+    // the map car icon contradict the red/green/orange status card below! If
+    // the status variant fails on weak signal, compose a status-coloured
+    // placeholder and retry the real status PNG in 15 seconds.
     final downloadFailed = raw == null;
     raw ??= await buildPlaceholderVehiclePng(color: shadow);
     try {
@@ -858,10 +1039,8 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
       if (!mounted) return;
       _iconCache[key] = BitmapDescriptor.bytes(png, imagePixelRatio: _dpr);
       if (downloadFailed) {
-        // Remember this is only the chevron and try the real file again in a
-        // while — networks come back; the marker shouldn't stay an arrow.
         _iconPlaceholderKeys.add(key);
-        _iconRetryAt[key] = DateTime.now().add(const Duration(seconds: 30));
+        _iconRetryAt[key] = DateTime.now().add(const Duration(seconds: 15));
       } else {
         _iconPlaceholderKeys.remove(key);
         _iconRetryAt.remove(key);
@@ -873,27 +1052,18 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
     }
   }
 
-  /// The best bitmap available for this vehicle RIGHT NOW: the exact
-  /// status/glow variant if it's real, else the base variant, else ANY
-  /// already-downloaded variant of the SAME vehicle icon (a green bike beats
-  /// a chevron while the red one downloads), else the shared fallback. This
-  /// is what stops the marker flip-flopping between the bike and an arrow
-  /// every time the status changes on a weak connection.
-  BitmapDescriptor? _bestIcon(String iconUrl, String key, String baseKey) {
+  /// Exact status bitmap for this vehicle (selected or unselected variant of
+  /// the SAME status), else the status-matched placeholder / fallback.
+  /// Never borrows a DIFFERENT status's bitmap (e.g. a green `moving` car when
+  /// the vehicle is `stopped`), which previously painted a stopped car green.
+  BitmapDescriptor? _bestIcon(String iconUrl, String key, String sameStatusUnsizedKey) {
     final exact = _iconCache[key];
     if (exact != null && !_iconPlaceholderKeys.contains(key)) return exact;
-    final base = _iconCache[baseKey];
-    if (base != null && !_iconPlaceholderKeys.contains(baseKey)) return base;
-    if (iconUrl.isNotEmpty) {
-      final prefix = '$iconUrl|';
-      for (final entry in _iconCache.entries) {
-        if (entry.key.startsWith(prefix) &&
-            !_iconPlaceholderKeys.contains(entry.key)) {
-          return entry.value;
-        }
-      }
+    final sameStatus = _iconCache[sameStatusUnsizedKey];
+    if (sameStatus != null && !_iconPlaceholderKeys.contains(sameStatusUnsizedKey)) {
+      return sameStatus;
     }
-    return exact ?? base ?? _fallbackIcon;
+    return exact ?? sameStatus ?? _fallbackIcon;
   }
 
   // ── Registration "glass" label bitmaps ────────────────────────────────────
@@ -1246,7 +1416,8 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
     // marker — on real phones that was the icon visibly blinking. Never fall
     // back to the default red pin — only a COMPOSED car bitmap.
     final key = '${v.vehicleIconUrl}|$status${selected ? '|sel' : ''}';
-    final icon = _bestIcon(v.vehicleIconUrl, key, key);
+    final unsizedSameStatusKey = '${v.vehicleIconUrl}|$status';
+    final icon = _bestIcon(v.vehicleIconUrl, key, unsizedSameStatusKey);
     if (icon == null) return;
     // Followed (single) uses the eased glide; fleet uses the fleet ease.
     final pos = (widget.followVehicleId == v.id && _followRendered != null)
@@ -1304,6 +1475,19 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
         !_iconLoading.contains(key)) {
       _iconLoading.add(key);
       unawaited(_loadIcon(key, v.vehicleIconUrl, status, selected));
+    }
+    // Pre-warm all 4 status variants for the single-vehicle followed car so
+    // Moving <-> Idle <-> Stopped transitions swap bitmaps in 0 ms on the
+    // exact same frame as the summary card below.
+    if (followed && v.vehicleIconUrl.isNotEmpty) {
+      for (final st in const <String>['moving', 'idle', 'stopped', 'offline']) {
+        if (st == status) continue;
+        final warmKey = '${v.vehicleIconUrl}|$st${selected ? '|sel' : ''}';
+        if (!_iconCache.containsKey(warmKey) && !_iconLoading.contains(warmKey)) {
+          _iconLoading.add(warmKey);
+          unawaited(_loadIcon(warmKey, v.vehicleIconUrl, st, selected));
+        }
+      }
     }
 
     // Reg-number glass label — a SECOND, non-rotating marker just below the
@@ -1643,8 +1827,8 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
             currentBucket = segBucket;
           }
 
-          for (var s = 0; s < 4; s++) {
-            final t = s / 4.0;
+          for (var s = 0; s < 8; s++) {
+            final t = s / 8.0;
             currentPoints.add(catmullRom(
               MotionFix(p0.lat, p0.lng, 0),
               MotionFix(p1.lat, p1.lng, 0),
@@ -1664,7 +1848,7 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
         _trailRuns = <_TrailRun>[
           _TrailRun(
             -1,
-            smoothPath(cleanedMotion, cleanJitter: false),
+            smoothPath(cleanedMotion, perSegment: 8, cleanJitter: false),
           ),
         ];
       }
@@ -1701,14 +1885,21 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
       final isLast = r == _trailRuns.length - 1;
       List<LatLng> pts;
       if (isLast && car != null) {
-        // Cut the FINAL run where the vehicle actually is and finish it at
-        // the nose, so the trail can never lead the car it belongs to.
-        final cut = nearestIndexFromEnd(run.pts, car.latitude, car.longitude);
-        pts = <LatLng>[
-          for (var i = 0; i <= cut; i++) LatLng(run.pts[i].lat, run.pts[i].lng),
-          car,
-        ];
-        _trailDrawnAt = car;
+        // Project orthogonally onto the resampled road curve and terminate AT
+        // the projected road point (never at a discrete vertex ahead of the car
+        // and never pulling sideways off the road into a "magnetic" tether).
+        final proj =
+            projectOntoTrail(run.pts, car.latitude, car.longitude);
+        if (proj != null) {
+          pts = <LatLng>[
+            for (var i = 0; i <= proj.segmentIndex; i++)
+              LatLng(run.pts[i].lat, run.pts[i].lng),
+            LatLng(proj.point.lat, proj.point.lng),
+          ];
+          _trailDrawnAt = car;
+        } else {
+          pts = <LatLng>[for (final p in run.pts) LatLng(p.lat, p.lng)];
+        }
       } else {
         pts = <LatLng>[for (final p in run.pts) LatLng(p.lat, p.lng)];
       }
@@ -1737,8 +1928,20 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
     pos = _noBackslide(pos, DateTime.now().millisecondsSinceEpoch);
     _followRendered = pos;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
+    VehicleRecord? followedVeh;
+    if (widget.followVehicleId != null) {
+      for (final x in _visible) {
+        if (x.id == widget.followVehicleId) {
+          followedVeh = x;
+          break;
+        }
+      }
+    }
+    final currentStatus = followedVeh != null ? _status(followedVeh) : null;
+    final statusChanged =
+        currentStatus != null && currentStatus != _pushedStatus;
     if (!force) {
-      if (nowMs - _lastPushMs < _pushIntervalMs) return;
+      if (nowMs - _lastPushMs < _pushIntervalMs && !statusChanged) return;
       final prev = _pushedPos;
       final prevBearing = _pushedBearing;
       final bearing = _renderBearing ?? _followBearing;
@@ -1751,12 +1954,13 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
               angleDeltaDegrees(prevBearing, bearing) > _pushMinDegrees);
       final mapTurned =
           angleDeltaDegrees(_pushedMapBearing, _mapBearing) > _pushMinDegrees;
-      if (!moved && !turned && !mapTurned) return;
+      if (!moved && !turned && !mapTurned && !statusChanged) return;
     }
     _lastPushMs = nowMs;
     _pushedPos = pos;
     _pushedBearing = _renderBearing ?? _followBearing;
     _pushedMapBearing = _mapBearing;
+    if (currentStatus != null) _pushedStatus = currentStatus;
     _rebuildTrail();
     _refreshMarkers();
     unawaited(_followCamera());
@@ -1767,81 +1971,42 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
     final q = _fixQueue;
     if (q.isEmpty) return;
     if (q.length == 1) {
-      _followRendered = LatLng(q.first.lat, q.first.lng);
+      var single = LatLng(q.first.lat, q.first.lng);
+      if (_trailRuns.isNotEmpty) {
+        final proj = projectOntoTrail(
+            _trailRuns.last.pts, single.latitude, single.longitude);
+        if (proj != null && proj.lateralMeters <= 12.0) {
+          single = LatLng(proj.point.lat, proj.point.lng);
+        }
+      }
+      _followRendered = single;
+      _playMs = q.first.ts;
       _pushPose();
       return;
     }
 
     final nowWall = DateTime.now().millisecondsSinceEpoch;
-    // Seed at the NEWEST fix, not the oldest. Devices buffer during a GSM gap
-    // and then dump several fixes at once, so the queue can span minutes the
-    // moment the screen opens. Starting at q.first replayed that whole backlog
-    // at 1x — the marker crawled through minutes-old positions while the real
-    // vehicle was streets away.
-    _playMs ??= q.last.ts - _cushionMs;
+    // Play ALL confirmed GPS fixes up to q.last.ts — NEVER stop a cushion short
+    // and extrapolate off-road with blind straight-line dead-reckoning! When the
+    // 2nd fix arrives, seed at q[q.length - 2].ts (where the marker already sits)
+    // so it glides smoothly across the confirmed road curve at 1.0x pace while
+    // the next packet is in flight.
+    final upper = q.last.ts;
+    final prevFixTs = q[q.length - 2].ts;
+    _playMs ??= (upper - prevFixTs <= kMaxLagMs) ? prevFixTs : upper;
     final dt = nowWall - (_lastWallMs ?? nowWall);
     _lastWallMs = nowWall;
     _easeCushion(dt);
-    // Stay a cushion behind the newest fix; never run past it. The cushion is
-    // sized to how often this device actually reports (see adaptiveCushionMs):
-    // a fixed 1800 ms was smaller than the arrival jitter on these ~8 s
-    // devices, so playback kept hitting the ceiling and the marker froze until
-    // the next packet landed — stop, jump, stop, jump.
-    final upper = q.last.ts - _cushionMs;
 
-    // Queue dry: nothing left to interpolate, so keep rolling on the last known
-    // heading and speed instead of standing still for the length of the gap.
-    // The segment pace alone is not enough to justify coasting. A vehicle that
-    // pulls up and parks leaves a last segment still showing 40 km/h, and a
-    // parked device only reports every five minutes — so the queue goes dry and
-    // we would drive a stationary car 150 m down the road before dragging it
-    // back. The device's own current speed has to agree that it is moving.
-    final canCoast = _coastMps * 3.6 >= kMinCoastKmh &&
-        _followedReportedSpeed() >= kMinCoastKmh;
-    if (_playMs! >= upper && canCoast) {
-      if (_coastAnchor == null) {
-        _coastAnchor = _followRendered;
-        _coastStartMs = nowWall;
-      }
-      final anchor = _coastAnchor;
-      if (anchor != null) {
-        final coastedMs = nowWall - _coastStartMs;
-        if (coastedMs <= kMaxCoastMs) {
-          final p = projectAhead(anchor.latitude, anchor.longitude,
-              _coastBearing, _coastMps * coastedMs / 1000.0);
-          _followRendered = _withReconcile(p.lat, p.lng, nowWall);
-        }
-        // Past the bound we HOLD the last coasted position. Falling through
-        // would recompute from a still-dry queue, which renders the last real
-        // fix — fourteen seconds of travel BEHIND where the vehicle is drawn —
-        // and the reconcile would then slide it backwards down the road. A
-        // stopped marker is bad; one that reverses is worse.
-        _pushPose();
-        return;
-      }
-    }
+    _reconcileAtMs = 0;
 
-    if (_coastAnchor != null) {
-      // A real fix arrived. Carry the gap between where we guessed the vehicle
-      // was and where it actually is as a decaying offset, so the marker slides
-      // onto the truth rather than teleporting onto it.
-      final guessed = _followRendered;
-      _coastAnchor = null;
-      _coastStartMs = 0;
-      if (guessed != null) {
-        _reconcileAtMs = nowWall;
-        _reconcileLat = guessed.latitude;
-        _reconcileLng = guessed.longitude;
-      }
-    }
-
-    // Clock advance + catch-up — see advancePlaybackClock in map_motion.dart,
-    // where the behaviour is unit-tested.
+    // Clock advance + soft-landing taper across confirmed road points.
     _playMs = advancePlaybackClock(
       playMs: _playMs!,
       dtMs: dt,
       upperMs: upper,
       floorMs: q.first.ts,
+      softLanding: _followedReportedSpeed() >= 4,
     );
 
     // Segment [a,b] bracketing the playback clock.
@@ -1890,20 +2055,26 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
           cur == null ? target : lerpAngle(cur, target, (dt / 240).clamp(0.0, 1.0));
     }
 
-    // Remember the pace of the segment we are on, so that when the queue runs
-    // dry we can carry the vehicle forward at the speed it was actually doing
-    // rather than the speed the device last claimed.
-    if (b.ts > a.ts) {
-      final segMps =
-          _distM(a.lat, a.lng, b.lat, b.lng) / ((b.ts - a.ts) / 1000.0);
-      if (segMps.isFinite && segMps >= 0 && segMps < 60) _coastMps = segMps;
-    }
     _coastBearing = _renderBearing ?? _followBearing ?? _coastBearing;
 
     final rendered = _followRendered;
     if (rendered != null) {
-      _followRendered =
+      var aligned =
           _withReconcile(rendered.latitude, rendered.longitude, nowWall);
+      // Lock the car onto the smoothed road polyline centerline whenever it is
+      // within a road-width (<= 14 m) of the trail, so the car and the polyline
+      // tip ride the exact same road curve with zero lateral separation.
+      if (_trailRuns.isNotEmpty) {
+        final proj = projectOntoTrail(
+          _trailRuns.last.pts,
+          aligned.latitude,
+          aligned.longitude,
+        );
+        if (proj != null && proj.lateralMeters <= 14.0) {
+          aligned = LatLng(proj.point.lat, proj.point.lng);
+        }
+      }
+      _followRendered = aligned;
     }
 
     // Drop fixes we've fully played past (keep the current segment start).

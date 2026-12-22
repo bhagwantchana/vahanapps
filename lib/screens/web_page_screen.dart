@@ -48,6 +48,18 @@ class _WebPageScreenState extends State<WebPageScreen> {
           // otherwise walk the WebView out of app-embed mode into the full
           // marketing site — with no web-back to return.
           onNavigationRequest: (request) {
+            final target = Uri.tryParse(widget.url);
+            final candidate = Uri.tryParse(request.url);
+            if (target != null && candidate != null) {
+              String cleanHost(String h) =>
+                  h.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
+              String cleanPath(String p) =>
+                  p.endsWith('/') && p.length > 1 ? p.substring(0, p.length - 1) : p;
+              if (cleanHost(candidate.host) == cleanHost(target.host) &&
+                  cleanPath(candidate.path) == cleanPath(target.path)) {
+                return NavigationDecision.navigate;
+              }
+            }
             if (request.url == widget.url) {
               return NavigationDecision.navigate;
             }

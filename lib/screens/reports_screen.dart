@@ -166,7 +166,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      drawer: AppDrawer(onSelectTab: widget.onSelectTab),
+      drawer: AppDrawer(onSelectTab: widget.onSelectTab, activeTab: 3),
       appBar: AppBar(
         elevation: 0,
         automaticallyImplyLeading: false,

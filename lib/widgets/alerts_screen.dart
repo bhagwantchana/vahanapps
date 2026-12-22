@@ -236,7 +236,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      drawer: AppDrawer(onSelectTab: widget.onSelectTab),
+      drawer: AppDrawer(onSelectTab: widget.onSelectTab, activeTab: 2),
       appBar: AppBar(
         title: const AppLogo(),
         leading: Builder(

@@ -1,3 +1,5 @@
+import 'package:fleet_monitor/models/model_helpers.dart';
+import 'package:fleet_monitor/models/vehicle_record.dart';
 import 'package:fleet_monitor/widgets/map_motion.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -99,7 +101,7 @@ void main() {
     });
   });
 
-  group('playback clock — the regression that showed stale positions', () {
+  group('playback clock — confirmed-fix buffer with zero off-road drift', () {
     test('a buffered backlog snaps to live instead of crawling', () {
       // Device was in a GSM dead zone and dumped 3 minutes of fixes at once.
       final next = advancePlaybackClock(
@@ -112,24 +114,36 @@ void main() {
           reason: 'clock crawled through the backlog — the reported bug');
     });
 
-    test('a small gap is closed by speeding up, not jumping', () {
+    test('above 1 interval of lag trims gently at 1.25x, not a 2x lurch', () {
       final next = advancePlaybackClock(
         playMs: 0,
         dtMs: 100,
-        upperMs: 4000, // 4 s behind: over catch-up, under snap
+        upperMs: 18000, // > kCatchUpMs (14s), < kMaxLagMs (30s)
         floorMs: 0,
       );
-      expect(next, 200, reason: 'expected 2x catch-up');
+      expect(next, 125, reason: 'expected smooth 1.25x catch-up');
     });
 
-    test('normal running advances at real time', () {
+    test('normal 8-10s GT06 interval advances at exact 1.0x real time', () {
       final next = advancePlaybackClock(
         playMs: 0,
         dtMs: 100,
-        upperMs: 1000, // within the catch-up budget
+        upperMs: 10000, // standard 10s GT06 interval
         floorMs: 0,
       );
       expect(next, 100);
+    });
+
+    test('softLanding tapers smoothly near newest fix without passing it', () {
+      final next = advancePlaybackClock(
+        playMs: 8600,
+        dtMs: 100,
+        upperMs: 10000, // 1400 ms remaining = 50% of 2800 ms soft window
+        floorMs: 0,
+        softLanding: true,
+      );
+      expect(next, closeTo(8650, 2));
+      expect(next, lessThanOrEqualTo(10000));
     });
 
     test('never runs past live', () {
@@ -143,10 +157,9 @@ void main() {
     });
 
     test('lag can never become permanent', () {
-      // The old code advanced at exactly 1x, so a 30 s lag stayed 30 s forever.
       var play = 0;
-      var upper = 30000; // 30 s behind at the start
-      for (var frame = 0; frame < 400; frame++) {
+      var upper = 28000; // 28 s behind at the start
+      for (var frame = 0; frame < 4000; frame++) {
         play = advancePlaybackClock(
           playMs: play,
           dtMs: 16,
@@ -157,6 +170,33 @@ void main() {
       }
       expect(upper - play, lessThanOrEqualTo(kCatchUpMs),
           reason: 'clock never caught up — marker would stay behind forever');
+    });
+  });
+
+  group('projectOntoTrail locks car and polyline tip on road without magnetic tether', () {
+    const road = <MotionPoint>[
+      MotionPoint(30.9000, 75.8000),
+      MotionPoint(30.9000, 75.8020),
+      MotionPoint(30.9000, 75.8040),
+    ];
+
+    test('projects mid-segment cleanly instead of jumping to a vertex ahead', () {
+      // 65% along segment 0 (closer to vertex 1 than vertex 0!):
+      // nearestIndexFromEnd would pick index 1 (ahead of the car!), whereas
+      // projectOntoTrail stays on segment 0 at the exact car longitude.
+      final proj = projectOntoTrail(road, 30.9000, 75.8013)!;
+      expect(proj.segmentIndex, 0);
+      expect(proj.point.lng, closeTo(75.8013, 1e-6));
+      expect(proj.lateralMeters, lessThan(0.5));
+    });
+
+    test('an off-road point projects onto the road centerline so polyline never stretches sideways', () {
+      // Car coordinate 25 m north of the east-west road:
+      final proj = projectOntoTrail(road, 30.900225, 75.8015)!;
+      expect(proj.point.lat, closeTo(30.9000, 1e-5),
+          reason: 'polyline tip must stay on the road, never tether sideways');
+      expect(proj.point.lng, closeTo(75.8015, 1e-5));
+      expect(proj.lateralMeters, greaterThan(20));
     });
   });
 
@@ -431,6 +471,55 @@ void main() {
       expect(smoother.shownFor(2, 'idle', 6999, holdMs: 5000, instantOnKeyTransitions: true), 'moving');
       expect(smoother.shownFor(2, 'idle', 7000, holdMs: 5000, instantOnKeyTransitions: true), 'idle');
       expect(smoother.shownFor(2, 'moving', 7500, holdMs: 5000, instant: true, instantOnKeyTransitions: true), 'moving');
+    });
+
+    test('offline blips do not instantly blink moving markers grey', () {
+      final smoother = StatusSmoother();
+      expect(smoother.shownFor(3, 'moving', 1000, holdMs: 10000, instantOnKeyTransitions: true), 'moving');
+      // Transient stale/offline reading holds green instead of blinking grey.
+      expect(smoother.shownFor(3, 'offline', 3000, holdMs: 10000, instantOnKeyTransitions: true), 'moving');
+      expect(smoother.shownFor(3, 'moving', 5000, holdMs: 10000, instantOnKeyTransitions: true), 'moving');
+      // Genuine prolonged offline eventually switches after holdMs.
+      expect(smoother.shownFor(3, 'offline', 6000, holdMs: 10000, instantOnKeyTransitions: true), 'moving');
+      expect(smoother.shownFor(3, 'offline', 16000, holdMs: 10000, instantOnKeyTransitions: true), 'offline');
+    });
+  });
+
+  group('MySQL decimal epoch ts strings parse cleanly without dropping fixes', () {
+    test('toInt parses decimal epoch strings like 1797948876000.000000', () {
+      expect(toInt('1797948876000.000000'), 1797948876000);
+      expect(toInt('1797948876000'), 1797948876000);
+      expect(toInt(1797948876000), 1797948876000);
+    });
+
+    test('VehicleRecord keeps decimal tsEpochMs and rejects older decimal poll overwrite', () {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final sseFix = VehicleRecord.fromJson(<String, dynamic>{
+        'id': 16,
+        'imei': '869343040406237',
+        'v_registration_no': 'PB10HU9968',
+        'latitude': 30.9412,
+        'longitude': 75.8123,
+        'speed': 66,
+        'acc': 1,
+        'ts': nowMs,
+      });
+      expect(sseFix.tsEpochMs, nowMs);
+      expect(sseFix.statusKey, 'moving');
+
+      final olderDecimalPoll = VehicleRecord.fromJson(<String, dynamic>{
+        'id': 16,
+        'imei': '869343040406237',
+        'v_registration_no': 'PB10HU9968',
+        'latitude': 30.9390,
+        'longitude': 75.8100,
+        'speed': 64,
+        'acc': 1,
+        'ts': '${nowMs - 4000}.000000',
+        'created_at': '2099-01-01 00:00:00',
+      });
+      expect(olderDecimalPoll.tsEpochMs, nowMs - 4000);
+      expect(sseFix.acceptsLiveFixFrom(olderDecimalPoll), isFalse);
     });
   });
 }

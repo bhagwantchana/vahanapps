@@ -498,6 +498,11 @@ class CustomNotificationSoundService {
         (data['notification_kind'] ?? '').toString().trim().toLowerCase();
     if (alertType == 'overspeed' || alertType == 'speed_camera') return true;
     if (alertType == 'ignition_on' || alertType == 'ignition_off') return true;
+    if (alertType.contains('stop') ||
+        alertType.contains('delay') ||
+        kind.contains('stop')) {
+      return true;
+    }
     if (alertType.startsWith('engine_') || kind.startsWith('engine_')) {
       return true;
     }

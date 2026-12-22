@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:fleet_monitor/constant/app_theme.dart';
 import 'package:fleet_monitor/constant/preferences.dart';
+import 'package:fleet_monitor/cubits/alerts_cubit/alerts_cubit.dart';
 import 'package:fleet_monitor/cubits/home_cubit/home_cubit.dart';
 import 'package:fleet_monitor/cubits/home_cubit/home_state.dart';
 import 'package:fleet_monitor/cubits/settings_cubit/settings_cubit.dart';
@@ -203,7 +204,19 @@ class _HomeScreenState extends State<HomeScreen> {
   /// a marker rebuild inside NativeVehicleMap.
   void _mergeLivePositions(List<VehicleRecord> fresh) {
     if (!mounted) return;
-    setState(() => _liveVehicles = List<VehicleRecord>.unmodifiable(fresh));
+    if (_liveVehicles.isEmpty || fresh.isEmpty) {
+      setState(() => _liveVehicles = List<VehicleRecord>.unmodifiable(fresh));
+      return;
+    }
+    final byId = <int, VehicleRecord>{
+      for (final v in _liveVehicles) v.id: v,
+    };
+    final merged = fresh.map((incoming) {
+      final old = byId[incoming.id];
+      if (old == null || old.acceptsLiveFixFrom(incoming)) return incoming;
+      return incoming.withLiveFieldsFrom(old);
+    }).toList(growable: false);
+    setState(() => _liveVehicles = merged);
   }
 
   /// Reconciles the vehicle SET from a heavy dashboard fetch WITHOUT clobbering
@@ -509,30 +522,39 @@ class _HomeScreenState extends State<HomeScreen> {
           BlocBuilder<HomeCubit, HomeState>(
             builder: (context, state) {
               final dashboardData = state.dashboardModel?.data;
-              // Total unread alerts (not just panic) — refreshed after mark-read.
-              final alertCount = dashboardData?.unreadAlertCount ?? 0;
+              final alertsMetaCount = context
+                  .watch<AlertsCubit?>()
+                  ?.state
+                  .alertListModel
+                  ?.meta
+                  .unreadCount;
+              // Prefer live AlertsCubit unread count when loaded so top &
+              // bottom badges always show the exact same number.
+              final alertCount =
+                  alertsMetaCount ?? dashboardData?.unreadAlertCount ?? 0;
+              final badgeBorderColor =
+                  Theme.of(context).appBarTheme.backgroundColor ?? Colors.white;
 
               return IconButton(
+                tooltip: AppStrings.of(context).t('tab_alerts'),
                 icon: Stack(
                   clipBehavior: Clip.none,
-                  children: [
-                    const Icon(LucideIcons.bell),
+                  children: <Widget>[
+                    const Icon(LucideIcons.bell, size: 22),
                     if (alertCount > 0)
                       Positioned(
-                        right: -4,
-                        top: -4,
+                        right: -1,
+                        top: -1,
                         child: Container(
-                          padding: const EdgeInsets.all(2),
+                          width: 9,
+                          height: 9,
                           decoration: BoxDecoration(
-                            color: Colors.red,
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: Colors.white, width: 1.5),
-                          ),
-                          constraints: const BoxConstraints(minWidth: 14, minHeight: 14),
-                          child: Text(
-                            alertCount > 9 ? '9+' : alertCount.toString(),
-                            style: const TextStyle(color: Colors.white, fontSize: 7, fontWeight: FontWeight.w900),
-                            textAlign: TextAlign.center,
+                            color: AppColors.red,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: badgeBorderColor,
+                              width: 1.5,
+                            ),
                           ),
                         ),
                       ),
@@ -544,7 +566,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      drawer: AppDrawer(onSelectTab: widget.onSelectTab),
+      drawer: AppDrawer(onSelectTab: widget.onSelectTab, activeTab: 0),
       body: BlocConsumer<HomeCubit, HomeState>(
         // Reconcile the map's vehicle SET whenever a heavy dashboard fetch
         // lands (device added/removed) without clobbering the poll-fresh

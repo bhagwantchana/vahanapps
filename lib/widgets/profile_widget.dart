@@ -9,6 +9,7 @@ import 'package:fleet_monitor/models/user_profile_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:lucide_icons/lucide_icons.dart';
 
 class ProfileWidget extends StatefulWidget {
   final int initialTab;
@@ -232,49 +233,36 @@ class _ProfileWidgetState extends State<ProfileWidget>
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+
     return Scaffold(
-      backgroundColor: AppColors.scaffoldBackground,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: AppColors.scaffoldBackground,
         elevation: 0,
         centerTitle: true,
         leading: IconButton(
-          icon: Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              boxShadow: <BoxShadow>[
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.05),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: const Icon(
-              Icons.arrow_back_ios_new_rounded,
-              size: 16,
-              color: AppColors.primary,
-            ),
-          ),
+          icon: const Icon(LucideIcons.chevronLeft),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        title: const Text(
-          'Edit Profile',
+        title: Text(
+          'Account & Security',
           style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-            color: AppColors.primary,
+            fontSize: 16.5,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.2,
+            color: isDark ? Colors.white : AppTheme.primaryBlue,
           ),
         ),
       ),
       body: SafeArea(
         child: BlocBuilder<ProfileCubit, ProfileState>(
           builder: (context, state) {
-            if (state is ProfileLoadingState && state.userProfileModel == null) {
+            if (state is ProfileLoadingState &&
+                state.userProfileModel == null) {
               return const Center(
-                child: CircularProgressIndicator(color: AppColors.accent),
+                child: CircularProgressIndicator(color: AppTheme.primaryBlue),
               );
             }
             if (state is ProfileErrorState && state.userProfileModel == null) {
@@ -284,12 +272,19 @@ class _ProfileWidgetState extends State<ProfileWidget>
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      const Icon(Icons.error_outline_rounded, size: 48, color: AppColors.red),
+                      const Icon(
+                        LucideIcons.alertCircle,
+                        size: 46,
+                        color: AppColors.red,
+                      ),
                       const SizedBox(height: 12),
                       Text(
                         'Error: ${state.message}',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                          color: onSurface,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ],
                   ),
@@ -306,15 +301,15 @@ class _ProfileWidgetState extends State<ProfileWidget>
 
             return Column(
               children: <Widget>[
-                const SizedBox(height: 4),
-                _buildTabSelector(),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
+                _buildTabSelector(isDark),
+                const SizedBox(height: 10),
                 Expanded(
                   child: TabBarView(
                     controller: _tabController,
                     children: <Widget>[
-                      _buildPersonalInfoTab(userData),
-                      _buildChangePasswordTab(),
+                      _buildPersonalInfoTab(userData, isDark),
+                      _buildChangePasswordTab(isDark),
                     ],
                   ),
                 ),
@@ -326,16 +321,20 @@ class _ProfileWidgetState extends State<ProfileWidget>
     );
   }
 
-  Widget _buildTabSelector() {
+  Widget _buildTabSelector(bool isDark) {
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20),
+      height: 46,
+      margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: isDark ? AppTheme.darkSurface : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
+        ),
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
+            color: const Color(0xFF0F172A).withValues(alpha: 0.04),
             blurRadius: 10,
             offset: const Offset(0, 2),
           ),
@@ -344,341 +343,206 @@ class _ProfileWidgetState extends State<ProfileWidget>
       child: TabBar(
         controller: _tabController,
         indicator: BoxDecoration(
-          color: AppColors.primary,
-          borderRadius: BorderRadius.circular(12),
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: <Color>[
+              Color(0xFF0F2C4C),
+              Color(0xFF1B3B6F),
+              AppTheme.primaryBlue,
+            ],
+          ),
+          borderRadius: BorderRadius.circular(10),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: const Color(0xFF1B3B6F).withValues(alpha: 0.22),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
         ),
         labelColor: Colors.white,
-        unselectedLabelColor: Colors.grey.shade600,
-        labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-        unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13),
+        unselectedLabelColor:
+            isDark ? Colors.grey.shade400 : const Color(0xFF64748B),
+        labelStyle: const TextStyle(
+          fontWeight: FontWeight.w700,
+          fontSize: 12.5,
+          letterSpacing: -0.1,
+        ),
+        unselectedLabelStyle: const TextStyle(
+          fontWeight: FontWeight.w600,
+          fontSize: 12.5,
+          letterSpacing: -0.1,
+        ),
         indicatorSize: TabBarIndicatorSize.tab,
         dividerColor: Colors.transparent,
         tabs: const <Widget>[
           Tab(
-            icon: Icon(Icons.person_outline_rounded, size: 18),
-            text: 'Personal Info',
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Icon(LucideIcons.user, size: 15),
+                SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    'Personal Info',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
           ),
           Tab(
-            icon: Icon(Icons.lock_reset_rounded, size: 18),
-            text: 'Change Password',
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Icon(LucideIcons.keyRound, size: 15),
+                SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    'Change Password',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildPersonalInfoTab(UserProfileData userData) {
+  Widget _buildPersonalInfoTab(UserProfileData userData, bool isDark) {
+    final cardColor = Theme.of(context).cardTheme.color ??
+        (isDark ? AppTheme.darkSurface : Colors.white);
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final mutedText = isDark ? Colors.grey.shade400 : const Color(0xFF64748B);
+    const brandGreen = Color(0xFF2E9D38);
+
     return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       child: Form(
         key: _profileFormKey,
         child: Column(
           children: <Widget>[
-            // Avatar Card
+            // Executive Identity Banner Card
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: <Color>[
+                    Color(0xFF0D253F),
+                    Color(0xFF1B3B6F),
+                    AppTheme.primaryBlue,
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(20),
                 boxShadow: <BoxShadow>[
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.03),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
+                    color: const Color(0xFF0D253F).withValues(alpha: 0.22),
+                    blurRadius: 14,
+                    offset: const Offset(0, 5),
                   ),
                 ],
               ),
-              child: Column(
+              child: Row(
                 children: <Widget>[
                   Stack(
-                    alignment: Alignment.center,
+                    clipBehavior: Clip.none,
                     children: <Widget>[
                       Container(
-                        width: 108,
-                        height: 108,
+                        width: 68,
+                        height: 68,
+                        padding: const EdgeInsets.all(2.5),
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          gradient: const LinearGradient(
-                            colors: <Color>[AppColors.accent, Color(0xFF2563EB)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.45),
+                            width: 1.5,
                           ),
-                          boxShadow: <BoxShadow>[
-                            BoxShadow(
-                              color: AppColors.accent.withValues(alpha: 0.25),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
                         ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: CircleAvatar(
-                            backgroundColor: AppColors.scaffoldBackground,
-                            backgroundImage: _getAvatarImage(userData.avatarUrl),
-                            child: (_pickedImagePath == null && userData.avatarUrl.isEmpty)
-                                ? const Icon(
-                                    Icons.person_outline_rounded,
-                                    size: 46,
-                                    color: AppColors.primary,
-                                  )
-                                : null,
-                          ),
+                        child: CircleAvatar(
+                          backgroundColor: Colors.white.withValues(alpha: 0.14),
+                          backgroundImage: _getAvatarImage(userData.avatarUrl),
+                          child: (_pickedImagePath == null &&
+                                  userData.avatarUrl.isEmpty)
+                              ? const Icon(
+                                  LucideIcons.user,
+                                  size: 28,
+                                  color: Colors.white,
+                                )
+                              : null,
                         ),
                       ),
                       Positioned(
-                        bottom: 0,
-                        right: 0,
+                        bottom: -2,
+                        right: -2,
                         child: InkWell(
                           onTap: _pickImage,
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(999),
                           child: Container(
-                            padding: const EdgeInsets.all(8),
+                            padding: const EdgeInsets.all(6),
                             decoration: BoxDecoration(
-                              color: AppColors.accent,
+                              color: brandGreen,
                               shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 2.5),
-                              boxShadow: <BoxShadow>[
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.15),
-                                  blurRadius: 6,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
+                              border: Border.all(
+                                color: Colors.white,
+                                width: 2,
+                              ),
                             ),
                             child: const Icon(
-                              Icons.camera_alt_rounded,
+                              LucideIcons.camera,
                               color: Colors.white,
-                              size: 16,
+                              size: 12.5,
                             ),
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  Text(
-                    userData.fullName.isNotEmpty ? userData.fullName : 'Fleet Customer',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: AppColors.blueLight.withValues(alpha: 0.6),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      userData.username.isNotEmpty ? '@${userData.username}' : 'Customer Account',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.accent,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Form Fields Card
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.03),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  const Text(
-                    'Profile Details',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  _buildInputField(
-                    controller: _firstNameController,
-                    label: 'First Name',
-                    icon: Icons.person_outline_rounded,
-                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Please enter first name' : null,
-                  ),
-                  const SizedBox(height: 16),
-                  _buildInputField(
-                    controller: _lastNameController,
-                    label: 'Last Name',
-                    icon: Icons.badge_outlined,
-                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Please enter last name' : null,
-                  ),
-                  const SizedBox(height: 16),
-                  _buildInputField(
-                    controller: _emailController,
-                    label: 'Email Address',
-                    icon: Icons.mail_outline_rounded,
-                    keyboardType: TextInputType.emailAddress,
-                    validator: (v) {
-                      if (v == null || v.trim().isEmpty) return 'Please enter email';
-                      if (!v.contains('@') || !v.contains('.')) return 'Please enter a valid email';
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  _buildInputField(
-                    controller: _phoneController,
-                    label: 'Phone Number (Registered)',
-                    icon: Icons.phone_outlined,
-                    keyboardType: TextInputType.phone,
-                    readOnly: true,
-                    prefix: _buildCountryPrefix(),
-                    suffix: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: AppColors.greenLight,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(Icons.lock_outline_rounded, size: 12, color: AppColors.green),
-                          SizedBox(width: 4),
-                          Icon(Icons.verified_rounded, size: 13, color: AppColors.green),
-                          SizedBox(width: 4),
-                          Text(
-                            'Verified',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.green,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  _buildInputField(
-                    controller: _addressController,
-                    label: 'Address / Location',
-                    icon: Icons.location_on_outlined,
-                    hint: 'City, State',
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-
-            // Save Changes Button
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: ElevatedButton(
-                onPressed: _isSavingProfile ? null : () => _handleSaveProfile(userData),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  elevation: 2,
-                ),
-                child: _isSavingProfile
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.5,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
-                          Icon(Icons.check_circle_outline_rounded, color: Colors.white, size: 20),
-                          SizedBox(width: 8),
-                          Text(
-                            'Save Changes',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                      ),
-              ),
-            ),
-            const SizedBox(height: 20),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildChangePasswordTab() {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-      child: Form(
-        key: _passwordFormKey,
-        child: Column(
-          children: <Widget>[
-            // Info Banner
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFFEFF6FF),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: AppColors.accent.withValues(alpha: 0.2)),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppColors.accent.withValues(alpha: 0.15),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.shield_outlined,
-                      color: AppColors.accent,
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(
+                  const SizedBox(width: 14),
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(
-                          'Keep Your Account Secure',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primary,
+                          userData.fullName.isNotEmpty
+                              ? userData.fullName
+                              : 'Fleet Customer',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.2,
+                            color: Colors.white,
                           ),
                         ),
-                        SizedBox(height: 4),
-                        Text(
-                          'Choose a strong password with at least 6 characters. Do not share your password with anyone.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.black54,
-                            height: 1.4,
+                        const SizedBox(height: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            userData.username.isNotEmpty
+                                ? 'ID: ${userData.username}'
+                                : 'Customer Account',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       ],
@@ -687,94 +551,357 @@ class _ProfileWidgetState extends State<ProfileWidget>
                 ],
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
 
-            // Form Card
+            // Form Fields Card
             Container(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
+                color: cardColor,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
+                ),
                 boxShadow: <BoxShadow>[
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.03),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
+                    color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+                    blurRadius: 14,
+                    offset: const Offset(0, 4),
                   ),
                 ],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  const Text(
-                    'Update Password',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primary,
+                  Row(
+                    children: <Widget>[
+                      Container(
+                        width: 3.5,
+                        height: 14,
+                        decoration: BoxDecoration(
+                          color: AppTheme.primaryBlue,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Profile Information',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(
+                        child: _buildInputField(
+                          isDark: isDark,
+                          controller: _firstNameController,
+                          label: 'First Name',
+                          icon: LucideIcons.user,
+                          validator: (v) => (v == null || v.trim().isEmpty)
+                              ? 'Required'
+                              : null,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _buildInputField(
+                          isDark: isDark,
+                          controller: _lastNameController,
+                          label: 'Last Name',
+                          icon: LucideIcons.userCheck,
+                          validator: (v) => (v == null || v.trim().isEmpty)
+                              ? 'Required'
+                              : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _buildInputField(
+                    isDark: isDark,
+                    controller: _emailController,
+                    label: 'Email Address',
+                    icon: LucideIcons.mail,
+                    keyboardType: TextInputType.emailAddress,
+                    validator: (v) {
+                      if (v == null || v.trim().isEmpty) {
+                        return 'Please enter email';
+                      }
+                      if (!v.contains('@') || !v.contains('.')) {
+                        return 'Please enter a valid email';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                  _buildInputField(
+                    isDark: isDark,
+                    controller: _phoneController,
+                    label: 'Registered Mobile',
+                    icon: LucideIcons.phone,
+                    keyboardType: TextInputType.phone,
+                    readOnly: true,
+                    prefix: _buildCountryPrefix(isDark),
+                    suffix: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: brandGreen.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            LucideIcons.badgeCheck,
+                            size: 12.5,
+                            color: brandGreen,
+                          ),
+                          SizedBox(width: 4),
+                          Text(
+                            'Verified',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: brandGreen,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 16),
-
-                  // Current Password
+                  const SizedBox(height: 14),
                   _buildInputField(
+                    isDark: isDark,
+                    controller: _addressController,
+                    label: 'Address / City',
+                    icon: LucideIcons.mapPin,
+                    hint: 'City, State',
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Registered phone is used as your primary login ID.',
+                    style: TextStyle(fontSize: 11, color: mutedText),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Save Changes Button
+            _buildPrimaryCta(
+              busy: _isSavingProfile,
+              icon: LucideIcons.checkCircle2,
+              label: 'Save Profile Changes',
+              onTap: _isSavingProfile
+                  ? null
+                  : () => _handleSaveProfile(userData),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChangePasswordTab(bool isDark) {
+    final cardColor = Theme.of(context).cardTheme.color ??
+        (isDark ? AppTheme.darkSurface : Colors.white);
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final mutedText = isDark ? Colors.grey.shade400 : const Color(0xFF64748B);
+
+    return SingleChildScrollView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      child: Form(
+        key: _passwordFormKey,
+        child: Column(
+          children: <Widget>[
+            // Executive Security Notice
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? AppTheme.primaryBlue.withValues(alpha: 0.14)
+                    : const Color(0xFFF0F6FD),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: AppTheme.primaryBlue.withValues(alpha: 0.22),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      LucideIcons.shieldCheck,
+                      color: AppTheme.primaryBlue,
+                      size: 18,
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Password Security',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Use at least 6 characters with a mix of letters & numbers to keep your fleet account protected.',
+                          style: TextStyle(
+                            fontSize: 11.8,
+                            color: mutedText,
+                            height: 1.38,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Form Card
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: cardColor,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
+                ),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+                    blurRadius: 14,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Container(
+                        width: 3.5,
+                        height: 14,
+                        decoration: BoxDecoration(
+                          color: AppTheme.primaryBlue,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Update Login Password',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _buildInputField(
+                    isDark: isDark,
                     controller: _oldPasswordController,
                     label: 'Current Password',
-                    icon: Icons.lock_outline_rounded,
+                    icon: LucideIcons.lock,
                     obscureText: _obscureOldPassword,
                     suffix: IconButton(
                       icon: Icon(
-                        _obscureOldPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                        color: Colors.grey.shade600,
-                        size: 20,
+                        _obscureOldPassword
+                            ? LucideIcons.eyeOff
+                            : LucideIcons.eye,
+                        color: mutedText,
+                        size: 17,
                       ),
-                      onPressed: () => setState(() => _obscureOldPassword = !_obscureOldPassword),
+                      onPressed: () => setState(
+                        () => _obscureOldPassword = !_obscureOldPassword,
+                      ),
                     ),
                     validator: (v) {
-                      if (v == null || v.trim().isEmpty) return 'Please enter your current password';
+                      if (v == null || v.trim().isEmpty) {
+                        return 'Please enter your current password';
+                      }
                       return null;
                     },
                   ),
-                  const SizedBox(height: 16),
-
-                  // New Password
+                  const SizedBox(height: 14),
                   _buildInputField(
+                    isDark: isDark,
                     controller: _newPasswordController,
                     label: 'New Password',
-                    icon: Icons.lock_reset_rounded,
+                    icon: LucideIcons.keyRound,
                     obscureText: _obscureNewPassword,
                     suffix: IconButton(
                       icon: Icon(
-                        _obscureNewPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                        color: Colors.grey.shade600,
-                        size: 20,
+                        _obscureNewPassword
+                            ? LucideIcons.eyeOff
+                            : LucideIcons.eye,
+                        color: mutedText,
+                        size: 17,
                       ),
-                      onPressed: () => setState(() => _obscureNewPassword = !_obscureNewPassword),
+                      onPressed: () => setState(
+                        () => _obscureNewPassword = !_obscureNewPassword,
+                      ),
                     ),
                     validator: (v) {
-                      if (v == null || v.trim().isEmpty) return 'Please enter new password';
-                      if (v.trim().length < 6) return 'Password must be at least 6 characters';
+                      if (v == null || v.trim().isEmpty) {
+                        return 'Please enter new password';
+                      }
+                      if (v.trim().length < 6) {
+                        return 'Password must be at least 6 characters';
+                      }
                       return null;
                     },
                   ),
-                  const SizedBox(height: 16),
-
-                  // Confirm New Password
+                  const SizedBox(height: 14),
                   _buildInputField(
+                    isDark: isDark,
                     controller: _confirmPasswordController,
                     label: 'Confirm New Password',
-                    icon: Icons.lock_clock_outlined,
+                    icon: LucideIcons.shieldCheck,
                     obscureText: _obscureConfirmPassword,
                     suffix: IconButton(
                       icon: Icon(
-                        _obscureConfirmPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                        color: Colors.grey.shade600,
-                        size: 20,
+                        _obscureConfirmPassword
+                            ? LucideIcons.eyeOff
+                            : LucideIcons.eye,
+                        color: mutedText,
+                        size: 17,
                       ),
-                      onPressed: () => setState(() => _obscureConfirmPassword = !_obscureConfirmPassword),
+                      onPressed: () => setState(
+                        () =>
+                            _obscureConfirmPassword = !_obscureConfirmPassword,
+                      ),
                     ),
                     validator: (v) {
-                      if (v == null || v.trim().isEmpty) return 'Please confirm new password';
+                      if (v == null || v.trim().isEmpty) {
+                        return 'Please confirm new password';
+                      }
                       if (v.trim() != _newPasswordController.text.trim()) {
                         return 'Passwords do not match';
                       }
@@ -784,63 +911,94 @@ class _ProfileWidgetState extends State<ProfileWidget>
                 ],
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
 
             // Submit Button
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: ElevatedButton(
-                onPressed: _isChangingPassword ? null : _handleChangePassword,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  elevation: 2,
-                ),
-                child: _isChangingPassword
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.5,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
-                          Icon(Icons.lock_reset_rounded, color: Colors.white, size: 20),
-                          SizedBox(width: 8),
-                          Text(
-                            'Update Password',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                      ),
-              ),
+            _buildPrimaryCta(
+              busy: _isChangingPassword,
+              icon: LucideIcons.keyRound,
+              label: 'Update Password',
+              onTap: _isChangingPassword ? null : _handleChangePassword,
             ),
-            const SizedBox(height: 20),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildCountryPrefix() {
+  Widget _buildPrimaryCta({
+    required bool busy,
+    required IconData icon,
+    required String label,
+    required VoidCallback? onTap,
+  }) {
+    return Container(
+      width: double.infinity,
+      height: 48,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            Color(0xFF58BF5B),
+            Color(0xFF43AD47),
+            Color(0xFF349838),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: const Color(0xFF349838).withValues(alpha: 0.25),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Center(
+            child: busy
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: Colors.white,
+                    ),
+                  )
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(icon, color: Colors.white, size: 17),
+                      const SizedBox(width: 8),
+                      Text(
+                        label,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCountryPrefix(bool isDark) {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           Container(
-            width: 22,
-            height: 15,
+            width: 20,
+            height: 14,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(2),
               image: DecorationImage(
@@ -849,20 +1007,20 @@ class _ProfileWidgetState extends State<ProfileWidget>
               ),
             ),
           ),
-          const SizedBox(width: 6),
-          const Text(
+          const SizedBox(width: 5),
+          Text(
             '+91',
             style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: AppColors.primary,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: isDark ? Colors.white : const Color(0xFF1E293B),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 7),
           Container(
             width: 1,
-            height: 18,
-            color: Colors.grey.shade300,
+            height: 16,
+            color: isDark ? Colors.white12 : const Color(0xFFCBD5E1),
           ),
         ],
       ),
@@ -870,6 +1028,7 @@ class _ProfileWidgetState extends State<ProfileWidget>
   }
 
   Widget _buildInputField({
+    required bool isDark,
     required TextEditingController controller,
     required String label,
     required IconData icon,
@@ -881,15 +1040,18 @@ class _ProfileWidgetState extends State<ProfileWidget>
     TextInputType? keyboardType,
     String? Function(String?)? validator,
   }) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final mutedText = isDark ? Colors.grey.shade400 : const Color(0xFF64748B);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Text(
           label,
           style: TextStyle(
-            fontSize: 13,
+            fontSize: 12,
             fontWeight: FontWeight.w600,
-            color: Colors.grey.shade700,
+            color: mutedText,
           ),
         ),
         const SizedBox(height: 6),
@@ -900,60 +1062,78 @@ class _ProfileWidgetState extends State<ProfileWidget>
           keyboardType: keyboardType,
           validator: validator,
           style: TextStyle(
-            fontSize: 15,
+            fontSize: 14,
             fontWeight: FontWeight.w600,
-            color: readOnly ? Colors.grey.shade700 : AppColors.primary,
+            color: readOnly ? mutedText : onSurface,
           ),
           decoration: InputDecoration(
             hintText: hint,
             hintStyle: TextStyle(
-              fontSize: 14,
+              fontSize: 13.5,
               fontWeight: FontWeight.w400,
-              color: Colors.grey.shade400,
+              color: mutedText.withValues(alpha: 0.7),
             ),
             filled: true,
-            fillColor: AppColors.scaffoldBackground,
+            fillColor: isDark
+                ? Colors.white.withValues(alpha: 0.04)
+                : const Color(0xFFF8FAFC),
             isDense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 13,
+              vertical: 13,
+            ),
             prefixIcon: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 11),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  Icon(icon, size: 20, color: AppColors.accent),
+                  Icon(icon, size: 17, color: AppTheme.primaryBlue),
                   if (prefix != null) ...<Widget>[
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 7),
                     prefix,
                   ],
                 ],
               ),
             ),
-            prefixIconConstraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            prefixIconConstraints: const BoxConstraints(
+              minWidth: 40,
+              minHeight: 40,
+            ),
             suffixIcon: suffix != null
                 ? Padding(
-                    padding: const EdgeInsets.only(right: 8),
+                    padding: const EdgeInsets.only(right: 6),
                     child: suffix,
                   )
                 : null,
-            suffixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            suffixIconConstraints: const BoxConstraints(
+              minWidth: 34,
+              minHeight: 34,
+            ),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide(color: Colors.grey.shade200),
+              borderRadius: BorderRadius.circular(13),
+              borderSide: BorderSide(
+                color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
+              ),
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide(color: Colors.grey.shade200),
+              borderRadius: BorderRadius.circular(13),
+              borderSide: BorderSide(
+                color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
+              ),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: AppColors.accent, width: 1.5),
+              borderRadius: BorderRadius.circular(13),
+              borderSide: const BorderSide(
+                color: AppTheme.primaryBlue,
+                width: 1.5,
+              ),
             ),
             errorBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(13),
               borderSide: const BorderSide(color: AppColors.red, width: 1),
             ),
             focusedErrorBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(13),
               borderSide: const BorderSide(color: AppColors.red, width: 1.5),
             ),
           ),

@@ -468,6 +468,11 @@ class AppStrings {
       'hi': 'बैटरी',
       'pa': 'ਬੈਟਰੀ',
     },
+    'battery_label': <String, String>{
+      'en': 'Battery',
+      'hi': 'बैटरी',
+      'pa': 'ਬੈਟਰੀ',
+    },
     'engine': <String, String>{
       'en': 'Engine',
       'hi': 'इंजन',

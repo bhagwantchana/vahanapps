@@ -160,12 +160,56 @@ double lerpAngle(double from, double to, double t) {
   return ((from + diff * t) % 360 + 360) % 360;
 }
 
-/// Lag past the cushion that forces a hard snap to live. Beyond this the marker
-/// is showing history, not a live position.
-const int kMaxLagMs = 8000;
+/// Lag past the newest fix that forces a hard snap to live (e.g. GSM dead-zone dump).
+const int kMaxLagMs = 30000;
 
-/// Lag past the cushion where playback runs at 2x to close the gap smoothly.
-const int kCatchUpMs = 2000;
+/// Lag past the newest fix where playback gently speeds up (1.25x) to trim excess buffer.
+/// Sized comfortably above a normal 8–12 s GT06 reporting interval so normal
+/// 1-interval buffered playback runs at a steady 1.0x pace with no speed bursts.
+const int kCatchUpMs = 14000;
+
+/// Remaining buffer window (ms) where playback smoothly tapers pace so cellular
+/// arrival jitter never freezes the marker mid-road and never requires off-road
+/// dead-reckoning extrapolation.
+const int kSoftLandingWindowMs = 2800;
+
+/// Relax a single-point lateral GPS multipath bounce (`curr`) toward the road
+/// chord `prev -> next`. Returns `null` when `curr` is a genuine road point/turn.
+MotionPoint? relaxMiddleSpur(
+  MotionPoint prev,
+  MotionPoint curr,
+  MotionPoint next, {
+  double maxSpurMeters = 6.0,
+  double maxDetourRatio = 1.30,
+}) {
+  final dChord = distanceMeters(prev.lat, prev.lng, next.lat, next.lng);
+  if (dChord <= 2.0 || dChord >= 160.0) return null;
+
+  final d1 = distanceMeters(prev.lat, prev.lng, curr.lat, curr.lng);
+  final d2 = distanceMeters(curr.lat, curr.lng, next.lat, next.lng);
+  final detour = (d1 + d2) / dChord;
+  final s = (d1 + d2 + dChord) / 2.0;
+  final areaSq = s * (s - d1) * (s - d2) * (s - dChord);
+  final perp = areaSq > 0 ? (2.0 * math.sqrt(areaSq) / dChord) : 0.0;
+
+  if (perp <= maxSpurMeters || detour <= maxDetourRatio) return null;
+
+  final cosLat = math.cos(((prev.lat + next.lat) * 0.5) * math.pi / 180.0);
+  final dx = (next.lng - prev.lng) * cosLat;
+  final dy = next.lat - prev.lat;
+  final denom = dy * dy + dx * dx;
+  if (denom <= 1e-12) return null;
+
+  final cx = (curr.lng - prev.lng) * cosLat;
+  final cy = curr.lat - prev.lat;
+  final u = ((cy * dy + cx * dx) / denom).clamp(0.1, 0.9);
+  final projLat = prev.lat + (next.lat - prev.lat) * u;
+  final projLng = prev.lng + (next.lng - prev.lng) * u;
+  return MotionPoint(
+    curr.lat + (projLat - curr.lat) * 0.85,
+    curr.lng + (projLng - curr.lng) * 0.85,
+  );
+}
 
 /// Clean lateral multipath noise and GPS jitter from a series of fixes.
 ///
@@ -180,38 +224,14 @@ List<MotionPoint> cleanGpsTrail(List<MotionPoint> pts,
 
   final result = <MotionPoint>[pts.first];
   for (var i = 1; i < pts.length - 1; i++) {
-    final prev = result.last;
-    final curr = pts[i];
-    final next = pts[i + 1];
-
-    final dChord = distanceMeters(prev.lat, prev.lng, next.lat, next.lng);
-    final d1 = distanceMeters(prev.lat, prev.lng, curr.lat, curr.lng);
-    final d2 = distanceMeters(curr.lat, curr.lng, next.lat, next.lng);
-
-    if (dChord > 2.0 && dChord < 160.0) {
-      final detour = (d1 + d2) / dChord;
-      final s = (d1 + d2 + dChord) / 2.0;
-      final areaSq = s * (s - d1) * (s - d2) * (s - dChord);
-      final perp = areaSq > 0 ? (2.0 * math.sqrt(areaSq) / dChord) : 0.0;
-
-      if (perp > maxSpurMeters && detour > maxDetourRatio) {
-        final dx = next.lng - prev.lng;
-        final dy = next.lat - prev.lat;
-        final denom = dy * dy + dx * dx;
-        if (denom > 1e-12) {
-          final u = (((curr.lat - prev.lat) * dy + (curr.lng - prev.lng) * dx) / denom)
-              .clamp(0.1, 0.9);
-          final projLat = prev.lat + dy * u;
-          final projLng = prev.lng + dx * u;
-          result.add(MotionPoint(
-            curr.lat + (projLat - curr.lat) * 0.85,
-            curr.lng + (projLng - curr.lng) * 0.85,
-          ));
-          continue;
-        }
-      }
-    }
-    result.add(curr);
+    final relaxed = relaxMiddleSpur(
+      result.last,
+      pts[i],
+      pts[i + 1],
+      maxSpurMeters: maxSpurMeters,
+      maxDetourRatio: maxDetourRatio,
+    );
+    result.add(relaxed ?? pts[i]);
   }
   result.add(pts.last);
   return result;
@@ -279,6 +299,87 @@ int nearestIndexFromEnd(List<MotionPoint> pts, double lat, double lng,
     }
   }
   return bestIdx;
+}
+
+/// Exact orthogonal projection of a vehicle coordinate onto a resampled road trail.
+class TrailProjection {
+  const TrailProjection({
+    required this.segmentIndex,
+    required this.point,
+    required this.lateralMeters,
+  });
+
+  /// Index `i` of segment `pts[i] -> pts[i + 1]` containing [point].
+  final int segmentIndex;
+
+  /// Exact point on `pts[segmentIndex] -> pts[segmentIndex + 1]`.
+  final MotionPoint point;
+
+  /// Lateral distance in metres from `(lat, lng)` to [point].
+  final double lateralMeters;
+}
+
+/// Project `(lat, lng)` onto the trailing [lookbackSegments] segments of [pts].
+///
+/// Unlike [nearestIndexFromEnd] (which snaps to discrete vertices and picks a
+/// vertex AHEAD of the car half the time, causing the polyline to shoot ahead
+/// and fold back or stretch sideways like a magnetic rubber band), segment
+/// projection always terminates cleanly ON the road curve right under the car.
+TrailProjection? projectOntoTrail(
+  List<MotionPoint> pts,
+  double lat,
+  double lng, {
+  int lookbackSegments = 32,
+}) {
+  if (pts.length < 2) return null;
+  final lastSeg = pts.length - 2;
+  final firstSeg =
+      lastSeg - lookbackSegments + 1 < 0 ? 0 : lastSeg - lookbackSegments + 1;
+  final cosLat = math.cos(lat * math.pi / 180.0);
+
+  var bestSeg = lastSeg;
+  var bestPoint = pts.last;
+  var bestDist = double.infinity;
+  var bestScore = double.infinity;
+
+  for (var i = lastSeg; i >= firstSeg; i--) {
+    final a = pts[i];
+    final b = pts[i + 1];
+    final dx = (b.lng - a.lng) * cosLat;
+    final dy = b.lat - a.lat;
+    final denom = dx * dx + dy * dy;
+
+    MotionPoint candidate;
+    if (denom <= 1e-14) {
+      candidate = a;
+    } else {
+      final px = (lng - a.lng) * cosLat;
+      final py = lat - a.lat;
+      final u = ((px * dx + py * dy) / denom).clamp(0.0, 1.0);
+      candidate = MotionPoint(
+        a.lat + (b.lat - a.lat) * u,
+        a.lng + (b.lng - a.lng) * u,
+      );
+    }
+
+    final d = distanceMeters(lat, lng, candidate.lat, candidate.lng);
+    // Slight recency preference (0.12 m per segment back) ensures U-turns on
+    // divided highways stay bound to the newest lane rather than jumping across
+    // the median to the pre-U-turn lane.
+    final score = d + (lastSeg - i) * 0.12;
+    if (score < bestScore) {
+      bestScore = score;
+      bestDist = d;
+      bestSeg = i;
+      bestPoint = candidate;
+    }
+  }
+
+  return TrailProjection(
+    segmentIndex: bestSeg,
+    point: bestPoint,
+    lateralMeters: bestDist,
+  );
 }
 
 /// Smallest cushion the playback clock can hold and still run continuously.
@@ -375,11 +476,29 @@ int advancePlaybackClock({
   required int dtMs,
   required int upperMs,
   required int floorMs,
+  bool softLanding = false,
 }) {
   final lag = upperMs - playMs;
-  var next = lag > kMaxLagMs
-      ? upperMs // hopeless backlog — jump to live rather than crawl
-      : playMs + (lag > kCatchUpMs ? dtMs * 2 : dtMs);
+  if (lag <= 0) {
+    return upperMs < floorMs ? floorMs : upperMs;
+  }
+  int next;
+  if (lag > kMaxLagMs) {
+    next = upperMs; // hopeless backlog — jump to live rather than crawl
+  } else if (lag > kCatchUpMs) {
+    // Gentle 1.25x trim (never a 2x lurch) when >1 packet interval is buffered.
+    final step = math.max(dtMs, (dtMs * 1.25).round());
+    next = playMs + step;
+  } else if (softLanding && lag < kSoftLandingWindowMs) {
+    // Smooth asymptotic taper across the final 2.8 s of confirmed road curve so
+    // cellular packet jitter never freezes the marker mid-road and never
+    // requires blind off-road dead-reckoning.
+    final scale = (lag / kSoftLandingWindowMs).clamp(0.18, 1.0);
+    final step = dtMs <= 0 ? 0 : math.max(1, (dtMs * scale).round());
+    next = playMs + step;
+  } else {
+    next = playMs + dtMs;
+  }
   if (next > upperMs) next = upperMs;
   if (next < floorMs) next = floorMs;
   return next;
@@ -411,10 +530,11 @@ class StatusSmoother {
     final isMovingIdleFlip =
         (shown == 'moving' && raw == 'idle') ||
         (shown == 'idle' && raw == 'moving');
+    final isOfflineFlip = shown == 'offline' || raw == 'offline';
     if (shown == null ||
         instant ||
         holdMs <= 0 ||
-        (instantOnKeyTransitions && !isMovingIdleFlip)) {
+        (instantOnKeyTransitions && !isMovingIdleFlip && !isOfflineFlip)) {
       _shown[id] = raw;
       _candidate.remove(id);
       _candidateSince.remove(id);

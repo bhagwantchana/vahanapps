@@ -68,12 +68,18 @@ class _SplashScreenState extends State<SplashScreen>
     // mandatory update; checkServerRequirement is what reaches iOS and
     // side-loaded builds. A blocked build still stops here permanently -
     // no route past UpdateRequiredScreen.
-    final results = await Future.wait(<Future<dynamic>>[
-      ForceUpdateService.checkAndForceUpdate(),
-      ForceUpdateService.checkServerRequirement(),
-      Functions.getDeviceTokenToSendNotification(),
-      Future<void>.delayed(const Duration(seconds: 1)),
-    ]);
+    List<dynamic> results = const <dynamic>[false, null, null, null];
+    try {
+      results = await Future.wait(<Future<dynamic>>[
+        ForceUpdateService.checkAndForceUpdate(),
+        ForceUpdateService.checkServerRequirement(),
+        Functions.getDeviceTokenToSendNotification(),
+        Future<void>.delayed(const Duration(seconds: 1)),
+      ]).timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Hard 5-second ceiling: an older Android/iPhone on slow 2G/3G or with
+      // stale Play Services must always enter the app, never hang on Splash.
+    }
     final updateRequirement = results[1];
     if (updateRequirement != null) {
       if (!mounted) return;

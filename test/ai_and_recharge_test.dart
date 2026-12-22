@@ -101,6 +101,23 @@ void main() {
     expect(uri.queryParameters['cu'], 'INR');
   });
 
+  test('RechargeOptions defaults to 1800 INR and honours per-user custom plan override', () {
+    const def = RechargeOptions();
+    expect(def.annualPlanPriceInr, 1800);
+    expect(def.isCustomPlan, isFalse);
+
+    final fallbackFromEmpty = RechargeOptions.fromJson(const <String, dynamic>{});
+    expect(fallbackFromEmpty.annualPlanPriceInr, 1800);
+    expect(fallbackFromEmpty.isCustomPlan, isFalse);
+
+    final customPlan = RechargeOptions.fromJson(const <String, dynamic>{
+      'annual_plan_price_inr': 1450,
+      'is_custom_plan': true,
+    });
+    expect(customPlan.annualPlanPriceInr, 1450);
+    expect(customPlan.isCustomPlan, isTrue);
+  });
+
   testWidgets('RechargeSheet hides currency pricing and UPI checkout on iOS (Guideline 3.1.1)', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     try {

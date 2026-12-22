@@ -48,8 +48,9 @@ class _RechargeSheetState extends State<RechargeSheet> {
   final TextEditingController _utrController = TextEditingController();
   final Set<int> _selectedDeviceIds = <int>{};
 
-  RechargeOptions _options = const RechargeOptions();
-  bool _loadingOptions = true;
+  RechargeOptions _options =
+      RechargeRepository.peekCached() ?? const RechargeOptions();
+  bool _loadingOptions = RechargeRepository.peekCached() == null;
   bool _submitting = false;
   int _years = 1;
 
@@ -182,13 +183,170 @@ class _RechargeSheetState extends State<RechargeSheet> {
     );
   }
 
+  static const List<String> _months = <String>[
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  String _formatExpiry(VehicleRecord v, AppStrings strings) {
+    final d = v.expiryDateValue;
+    if (d != null) {
+      final day = d.day.toString().padLeft(2, '0');
+      return '${strings.t('subs_valid_till')} $day ${_months[d.month - 1]} ${d.year}';
+    }
+    if (v.expiryDate.trim().isNotEmpty) return v.expiryDate.trim();
+    return strings.t('subs_no_expiry');
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final mutedText = isDark ? Colors.grey.shade400 : const Color(0xFF64748B);
+    const brandGreen = Color(0xFF2E9D38);
     final vehicles = _eligibleVehicles;
     final isIos = defaultTargetPlatform == TargetPlatform.iOS;
-    final priceLabel = _options.annualPlanPriceInr.toStringAsFixed(0);
+    final price1Yr = _options.annualPlanPriceInr.toStringAsFixed(0);
+    final price2Yr = (_options.annualPlanPriceInr * 2).toStringAsFixed(0);
     final totalLabel = _totalAmount.toStringAsFixed(0);
+    final hasUtr = _utrController.text.trim().isNotEmpty;
+    final allSelected =
+        vehicles.isNotEmpty && _selectedDeviceIds.length == vehicles.length;
+
+    Widget durationCard({
+      required int years,
+      required String title,
+      required String subLabel,
+      String? badgeText,
+    }) {
+      final selected = _years == years;
+      return Expanded(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => setState(() => _years = years),
+            borderRadius: BorderRadius.circular(15),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+              decoration: BoxDecoration(
+                color: selected
+                    ? (isDark
+                        ? AppTheme.primaryBlue.withValues(alpha: 0.20)
+                        : const Color(0xFFF0F6FD))
+                    : (isDark
+                        ? Colors.white.withValues(alpha: 0.04)
+                        : const Color(0xFFF8FAFC)),
+                borderRadius: BorderRadius.circular(15),
+                border: Border.all(
+                  color: selected
+                      ? AppTheme.primaryBlue
+                      : (isDark
+                          ? Colors.white.withValues(alpha: 0.09)
+                          : const Color(0xFFE2E8F0)),
+                  width: selected ? 1.6 : 1.0,
+                ),
+                boxShadow: selected
+                    ? <BoxShadow>[
+                        BoxShadow(
+                          color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.2,
+                            color: selected
+                                ? (isDark ? Colors.white : AppTheme.primaryBlue)
+                                : onSurface,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        selected
+                            ? Icons.check_circle_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        size: 17,
+                        color: selected
+                            ? AppTheme.primaryBlue
+                            : (isDark
+                                ? Colors.grey.shade600
+                                : const Color(0xFFCBD5E1)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: <Widget>[
+                      Flexible(
+                        child: Text(
+                          subLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: selected ? onSurface : mutedText,
+                          ),
+                        ),
+                      ),
+                      if (badgeText != null) ...<Widget>[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: brandGreen.withValues(alpha: 0.13),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            badgeText,
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: brandGreen,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return SafeArea(
       top: false,
@@ -196,10 +354,11 @@ class _RechargeSheetState extends State<RechargeSheet> {
         padding: EdgeInsets.only(
           left: 16,
           right: 16,
-          top: 14,
+          top: 12,
           bottom: 16 + MediaQuery.of(context).viewInsets.bottom,
         ),
         child: SingleChildScrollView(
+          physics: const BouncingScrollPhysics(),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -209,24 +368,41 @@ class _RechargeSheetState extends State<RechargeSheet> {
                   width: 38,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: Colors.grey.shade300,
+                    color: onSurface.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
+              // ── Header ────────────────────────────────────────────────────
               Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
                   Container(
-                    padding: const EdgeInsets.all(9),
+                    width: 44,
+                    height: 44,
                     decoration: BoxDecoration(
-                      color: AppTheme.primaryBlue.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(12),
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: <Color>[
+                          Color(0xFF0F2C4C),
+                          AppTheme.primaryBlue,
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(13),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: AppTheme.primaryBlue.withValues(alpha: 0.22),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
                     ),
                     child: const Icon(
-                      LucideIcons.wallet,
+                      LucideIcons.shieldCheck,
                       size: 20,
-                      color: AppTheme.primaryBlue,
+                      color: Colors.white,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -238,219 +414,583 @@ class _RechargeSheetState extends State<RechargeSheet> {
                           isIos
                               ? 'Request GPS Hardware & SIM Extension'
                               : strings.t('recharge_plan_title'),
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w900,
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.3,
+                            color: onSurface,
                           ),
                         ),
+                        const SizedBox(height: 2),
                         Text(
                           isIos
                               ? 'Support: ${_options.supportPhone}'
-                              : '${_options.currencySymbol} $priceLabel / ${strings.t('year_1')} · ${_options.supportPhone}',
+                              : '${_options.currencySymbol} $price1Yr / ${strings.t('year_1')} · ${_options.supportPhone}',
                           style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey.shade600,
-                            fontWeight: FontWeight.w600,
+                            fontSize: 11.8,
+                            color: mutedText,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
                       ],
                     ),
                   ),
+                  InkWell(
+                    onTap: () => Navigator.pop(context),
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: onSurface.withValues(alpha: 0.06),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(LucideIcons.x, size: 16, color: mutedText),
+                    ),
+                  ),
                 ],
               ),
-              const SizedBox(height: 14),
+              if (_loadingOptions) ...<Widget>[
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: const LinearProgressIndicator(minHeight: 2.5),
+                ),
+              ],
+              const SizedBox(height: 16),
+              // ── Plan Duration Cards ───────────────────────────────────────
+              Text(
+                'SELECT VALIDITY',
+                style: TextStyle(
+                  fontSize: 10.2,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.7,
+                  color: mutedText,
+                ),
+              ),
+              const SizedBox(height: 8),
               Row(
                 children: <Widget>[
-                  Expanded(
-                    child: ChoiceChip(
-                      label: Center(
-                        child: Text(
-                          isIos
-                              ? strings.t('year_1')
-                              : '${strings.t('year_1')} (${_options.currencySymbol} $priceLabel)',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      selected: _years == 1,
-                      onSelected: (_) => setState(() => _years = 1),
-                    ),
+                  durationCard(
+                    years: 1,
+                    title: strings.t('year_1'),
+                    subLabel: isIos
+                        ? 'Annual validity'
+                        : '${_options.currencySymbol} $price1Yr / vehicle',
                   ),
                   const SizedBox(width: 10),
-                  Expanded(
-                    child: ChoiceChip(
-                      label: Center(
-                        child: Text(
-                          isIos
-                              ? strings.t('years_2')
-                              : '${strings.t('years_2')} (${_options.currencySymbol} ${(_options.annualPlanPriceInr * 2).toStringAsFixed(0)})',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      selected: _years == 2,
-                      onSelected: (_) => setState(() => _years = 2),
-                    ),
+                  durationCard(
+                    years: 2,
+                    title: strings.t('years_2'),
+                    subLabel: isIos
+                        ? 'Extended validity'
+                        : '${_options.currencySymbol} $price2Yr / vehicle',
+                    badgeText: 'Popular',
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 200),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: vehicles.length,
-                  itemBuilder: (ctx, i) {
-                    final v = vehicles[i];
-                    final checked = _selectedDeviceIds.contains(v.deviceId);
-                    final isDue = v.showExpiryBadge;
-                    return CheckboxListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      value: checked,
-                      onChanged: (val) {
+              const SizedBox(height: 16),
+              // ── Vehicle Selection Header ──────────────────────────────────
+              Row(
+                children: <Widget>[
+                  Text(
+                    'SELECT VEHICLES (${_selectedDeviceIds.length}/${vehicles.length})',
+                    style: TextStyle(
+                      fontSize: 10.2,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.7,
+                      color: mutedText,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (vehicles.length > 1)
+                    InkWell(
+                      onTap: () {
                         setState(() {
-                          if (val == true) {
-                            _selectedDeviceIds.add(v.deviceId);
+                          if (allSelected) {
+                            _selectedDeviceIds.clear();
                           } else {
-                            _selectedDeviceIds.remove(v.deviceId);
+                            for (final v in vehicles) {
+                              _selectedDeviceIds.add(v.deviceId);
+                            }
                           }
                         });
                       },
-                      title: Text(
-                        v.displayName,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13.5,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        child: Text(
+                          allSelected ? 'Clear all' : 'Select all',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.primaryBlue,
+                          ),
                         ),
                       ),
-                      subtitle: Text(
-                        v.expiryBadgeLabel.isNotEmpty
-                            ? '${v.expiryDate} (${v.expiryBadgeLabel})'
-                            : (v.expiryDate.isNotEmpty ? v.expiryDate : strings.t('subs_no_expiry')),
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: isDue ? AppColors.red : Colors.grey.shade600,
-                          fontWeight: isDue ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              // ── Vehicle Cards List ────────────────────────────────────────
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 210),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  physics: const BouncingScrollPhysics(),
+                  itemCount: vehicles.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 7),
+                  itemBuilder: (ctx, i) {
+                    final v = vehicles[i];
+                    final checked = _selectedDeviceIds.contains(v.deviceId);
+                    final statusColor = v.isExpired
+                        ? const Color(0xFFDC2626)
+                        : (v.isExpiringSoon
+                            ? const Color(0xFFD97706)
+                            : brandGreen);
+                    final badgeLabel = v.expiryBadgeLabel.isNotEmpty
+                        ? v.expiryBadgeLabel
+                        : (v.daysToExpiry != null
+                            ? strings.t('subs_active')
+                            : strings.t('subs_no_expiry'));
+
+                    return Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: () {
+                          setState(() {
+                            if (checked) {
+                              _selectedDeviceIds.remove(v.deviceId);
+                            } else {
+                              _selectedDeviceIds.add(v.deviceId);
+                            }
+                          });
+                        },
+                        borderRadius: BorderRadius.circular(13),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: checked
+                                ? (isDark
+                                    ? brandGreen.withValues(alpha: 0.14)
+                                    : const Color(0xFFF3FAF4))
+                                : (isDark
+                                    ? Colors.white.withValues(alpha: 0.04)
+                                    : const Color(0xFFF8FAFC)),
+                            borderRadius: BorderRadius.circular(13),
+                            border: Border.all(
+                              color: checked
+                                  ? brandGreen.withValues(alpha: 0.55)
+                                  : (isDark
+                                      ? Colors.white.withValues(alpha: 0.08)
+                                      : const Color(0xFFE2E8F0)),
+                              width: checked ? 1.3 : 1.0,
+                            ),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              AnimatedContainer(
+                                duration: const Duration(milliseconds: 180),
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  color:
+                                      checked ? brandGreen : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: checked
+                                        ? brandGreen
+                                        : (isDark
+                                            ? Colors.grey.shade500
+                                            : const Color(0xFFCBD5E1)),
+                                    width: 1.5,
+                                  ),
+                                ),
+                                child: checked
+                                    ? const Icon(
+                                        LucideIcons.check,
+                                        size: 13,
+                                        color: Colors.white,
+                                      )
+                                    : null,
+                              ),
+                              const SizedBox(width: 11),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      v.displayName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13.5,
+                                        letterSpacing: -0.2,
+                                        color: onSurface,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      _formatExpiry(v, strings),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.2,
+                                        color: mutedText,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: statusColor.withValues(alpha: 0.11),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  badgeLabel,
+                                  style: TextStyle(
+                                    fontSize: 10.2,
+                                    fontWeight: FontWeight.w700,
+                                    color: statusColor,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     );
                   },
                 ),
               ),
+              // ── Executive Total Summary Banner (Android only) ─────────────
               if (!isIos) ...<Widget>[
-                const SizedBox(height: 10),
+                const SizedBox(height: 14),
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 15,
+                    vertical: 12,
+                  ),
                   decoration: BoxDecoration(
-                    color: AppTheme.primaryBlue.withValues(alpha: 0.07),
-                    borderRadius: BorderRadius.circular(14),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: <Color>[
+                        Color(0xFF0D253F),
+                        Color(0xFF1B3B6F),
+                        AppTheme.primaryBlue,
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(15),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: const Color(0xFF0D253F).withValues(alpha: 0.20),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: <Widget>[
-                      Text(
-                        '${_selectedDeviceIds.length} × $_years yr',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                        ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            'SELECTED SUMMARY',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.7,
+                              color: Colors.white.withValues(alpha: 0.70),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${_selectedDeviceIds.length} ${_selectedDeviceIds.length == 1 ? 'Vehicle' : 'Vehicles'} × $_years ${_years == 1 ? 'Year' : 'Years'}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
                       ),
-                      Text(
-                        '${strings.t('total')}: ${_options.currencySymbol} $totalLabel',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 16,
-                          color: AppTheme.primaryBlue,
-                        ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: <Widget>[
+                          Text(
+                            strings.t('total').toUpperCase(),
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.7,
+                              color: Colors.white.withValues(alpha: 0.70),
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            '${_options.currencySymbol} $totalLabel',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 19,
+                              letterSpacing: -0.3,
+                              color: Colors.white,
+                              fontFeatures: <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
                 ),
               ],
-              if (_loadingOptions)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 10),
-                  child: LinearProgressIndicator(minHeight: 2),
-                ),
+              // ── Optional Instant UPI Checkout (Android when configured) ───
               if (!isIos && _options.hasUpi) ...<Widget>[
                 const SizedBox(height: 12),
-                SizedBox(
+                Container(
+                  height: 45,
                   width: double.infinity,
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.primaryGreen,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 13),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
+                  decoration: BoxDecoration(
+                    gradient: _selectedDeviceIds.isEmpty
+                        ? null
+                        : const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: <Color>[
+                              Color(0xFF58BF5B),
+                              Color(0xFF43AD47),
+                              Color(0xFF349838),
+                            ],
+                          ),
+                    color: _selectedDeviceIds.isEmpty
+                        ? Colors.grey.shade300
+                        : null,
+                    borderRadius: BorderRadius.circular(13),
+                    boxShadow: _selectedDeviceIds.isEmpty
+                        ? null
+                        : <BoxShadow>[
+                            BoxShadow(
+                              color: const Color(0xFF349838)
+                                  .withValues(alpha: 0.25),
+                              blurRadius: 10,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: _selectedDeviceIds.isEmpty ? null : _launchUpi,
+                      borderRadius: BorderRadius.circular(13),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: <Widget>[
+                          const Icon(
+                            LucideIcons.smartphone,
+                            size: 17,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            strings.t('pay_via_upi'),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    onPressed: _selectedDeviceIds.isEmpty ? null : _launchUpi,
-                    icon: const Icon(LucideIcons.smartphone, size: 18),
-                    label: Text(
-                      strings.t('pay_via_upi'),
-                      style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
                   controller: _utrController,
+                  onChanged: (_) => setState(() {}),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
                   decoration: InputDecoration(
-                    labelText: strings.t('upi_utr_hint'),
-                    prefixIcon: const Icon(LucideIcons.hash, size: 17),
+                    hintText: strings.t('upi_utr_hint'),
+                    hintStyle: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: mutedText,
+                    ),
+                    prefixIcon: Icon(
+                      LucideIcons.hash,
+                      size: 16,
+                      color: mutedText,
+                    ),
+                    filled: true,
+                    fillColor: isDark
+                        ? Colors.white.withValues(alpha: 0.04)
+                        : const Color(0xFFF8FAFC),
                     isDense: true,
-                    border: OutlineInputBorder(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                    enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.10)
+                            : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: AppTheme.primaryBlue,
+                        width: 1.5,
+                      ),
                     ),
                   ),
                 ),
               ],
-              const SizedBox(height: 12),
+              const SizedBox(height: 13),
+              // ── Submit Request + Clean Support Call CTA ───────────────────
               Row(
                 children: <Widget>[
                   Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.primaryBlue,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      onPressed: _submitting || _selectedDeviceIds.isEmpty
-                          ? null
-                          : () => _submit(
-                              _utrController.text.trim().isNotEmpty
-                                  ? 'upi'
-                                  : 'request',
-                            ),
-                      icon: _submitting
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
+                    child: Container(
+                      height: 46,
+                      decoration: BoxDecoration(
+                        gradient: (_submitting || _selectedDeviceIds.isEmpty)
+                            ? null
+                            : const LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: <Color>[
+                                  Color(0xFF58BF5B),
+                                  Color(0xFF43AD47),
+                                  Color(0xFF349838),
+                                ],
                               ),
-                            )
-                          : const Icon(LucideIcons.checkCircle2, size: 18),
-                      label: Text(
-                        isIos
-                            ? 'Request Service Callback'
-                            : (_utrController.text.trim().isNotEmpty
-                                ? strings.t('confirm_upi_recharge')
-                                : strings.t('submit_recharge_request')),
-                        style: const TextStyle(fontWeight: FontWeight.w800),
+                        color: (_submitting || _selectedDeviceIds.isEmpty)
+                            ? (isDark
+                                ? Colors.white.withValues(alpha: 0.08)
+                                : const Color(0xFFE2E8F0))
+                            : null,
+                        borderRadius: BorderRadius.circular(13),
+                        boxShadow: (_submitting || _selectedDeviceIds.isEmpty)
+                            ? null
+                            : <BoxShadow>[
+                                BoxShadow(
+                                  color: const Color(0xFF349838)
+                                      .withValues(alpha: 0.25),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 3),
+                                ),
+                              ],
+                      ),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          onTap: _submitting || _selectedDeviceIds.isEmpty
+                              ? null
+                              : () => _submit(hasUtr ? 'upi' : 'request'),
+                          borderRadius: BorderRadius.circular(13),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: <Widget>[
+                              if (_submitting)
+                                const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              else
+                                Icon(
+                                  LucideIcons.send,
+                                  size: 16,
+                                  color: (_submitting ||
+                                          _selectedDeviceIds.isEmpty)
+                                      ? mutedText
+                                      : Colors.white,
+                                ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  isIos
+                                      ? 'Request Service Callback'
+                                      : (hasUtr
+                                          ? strings.t('confirm_upi_recharge')
+                                          : strings
+                                              .t('submit_recharge_request')),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: (_submitting ||
+                                            _selectedDeviceIds.isEmpty)
+                                        ? mutedText
+                                        : Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  IconButton.filledTonal(
-                    tooltip: strings.t('call'),
-                    onPressed: _callSupport,
-                    icon: const Icon(LucideIcons.phoneCall, size: 18),
+                  const SizedBox(width: 9),
+                  SizedBox(
+                    height: 46,
+                    width: 48,
+                    child: Material(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.06)
+                          : const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(13),
+                      child: InkWell(
+                        onTap: _callSupport,
+                        borderRadius: BorderRadius.circular(13),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(13),
+                            border: Border.all(
+                              color:
+                                  AppTheme.primaryBlue.withValues(alpha: 0.24),
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            LucideIcons.phoneCall,
+                            size: 18,
+                            color: isDark
+                                ? Colors.white
+                                : const Color(0xFF163A63),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),

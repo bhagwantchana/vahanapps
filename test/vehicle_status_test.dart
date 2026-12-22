@@ -25,6 +25,8 @@ void main() {
 
     test('60 km/h with ACC off is not idle either', () {
       expect(movingWithAccOff().isIdle, isFalse);
+      expect(movingWithAccOff().engineOn, isTrue,
+          reason: 'a moving vehicle cannot display Engine Off');
     });
 
     test('ACC on and moving is still moving', () {

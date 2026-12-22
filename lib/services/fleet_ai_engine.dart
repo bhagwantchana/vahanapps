@@ -281,11 +281,11 @@ class FleetAiEngine {
           : '${matchedVehicle.latitude.toStringAsFixed(4)}, ${matchedVehicle.longitude.toStringAsFixed(4)}';
       return AiChatReply(
         answer:
-            '${matchedVehicle.displayName} (${matchedVehicle.statusLabel}):\n'
-            '• Speed: ${matchedVehicle.speed.round()} km/h | Engine: ${matchedVehicle.engineOn ? "ON" : "OFF"}\n'
-            '• Today driven: ${matchedVehicle.todayKm.toStringAsFixed(1)} km\n'
+            '${matchedVehicle.displayName} · ${matchedVehicle.statusLabel}\n'
+            '• Current Speed: ${matchedVehicle.speed.round()} km/h (Engine ${matchedVehicle.engineOn ? "ON" : "OFF"})\n'
+            '• Distance Today: ${matchedVehicle.todayKm.toStringAsFixed(1)} km\n'
             '• Location: $addr\n'
-            '• Updated: ${matchedVehicle.lastUpdateLabel}',
+            '• Last Sync: ${matchedVehicle.lastUpdateLabel}',
         actions: <AiActionLink>[
           AiActionLink(
             label: 'Track Live',
@@ -375,7 +375,7 @@ class FleetAiEngine {
       final sorted = List<VehicleRecord>.of(vehicles)
         ..sort((a, b) => b.todayKm.compareTo(a.todayKm));
       final buf = StringBuffer(
-        'Today fleet total: ${briefing.totalTodayKm.toStringAsFixed(1)} km across ${vehicles.length} vehicles.\n',
+        'Today\'s Fleet Mileage · ${briefing.totalTodayKm.toStringAsFixed(1)} km\n',
       );
       for (final v in sorted.take(4)) {
         buf.writeln('• ${v.displayName}: ${v.todayKm.toStringAsFixed(1)} km');
@@ -414,10 +414,10 @@ class FleetAiEngine {
           .where((v) => v.overspeedLimit > 0 && v.speed > v.overspeedLimit && v.isMoving)
           .toList();
       final buf = StringBuffer(
-        'AI Safety Check (Fleet Score: ${briefing.healthScore}/100):\n'
-        '• Overspeeding right now: ${overspeedingNow.length} vehicle(s)\n'
-        '• Recent overspeed alerts: $speedAlerts\n'
-        '• Power cut / tamper alerts: $tamperAlerts\n',
+        'Safety & Compliance Audit · Score ${briefing.healthScore}/100\n'
+        '• Active Overspeeding: ${overspeedingNow.length} vehicle(s)\n'
+        '• Recent Overspeed Events: $speedAlerts\n'
+        '• Power / Tamper Events: $tamperAlerts\n',
       );
       if (overspeedingNow.isNotEmpty) {
         buf.writeln('Active: ${overspeedingNow.first.displayName} @ ${overspeedingNow.first.speed.round()} km/h');
@@ -461,7 +461,7 @@ class FleetAiEngine {
               'All trackers look healthy: strong battery, live GPS signal, and zero idle fuel waste right now.',
         );
       }
-      final buf = StringBuffer('AI Health & Waste Scan:\n');
+      final buf = StringBuffer('Diagnostics & Efficiency Scan\n');
       for (final item in anomalyInsights) {
         buf.writeln('• ${item.title} — ${item.detail}');
       }
@@ -484,12 +484,13 @@ class FleetAiEngine {
 
     // 6. Default: Full Fleet Status Summary ("Where are my vehicles?")
     final buf = StringBuffer(
-      'Fleet Status Summary (AI Score: ${briefing.healthScore}/100):\n'
-      '• Running: ${briefing.movingCount} | Idle: ${briefing.idleCount} | Stopped: ${briefing.stoppedCount} | Offline: ${briefing.offlineCount}\n'
-      '• Today Total Distance: ${briefing.totalTodayKm.toStringAsFixed(1)} km\n',
+      'Live Fleet Briefing · ${vehicles.length} Vehicles\n'
+      '• Active on Road: ${briefing.movingCount}  |  Idling: ${briefing.idleCount}  |  Parked: ${briefing.stoppedCount}\n'
+      '• Offline (>2h): ${briefing.offlineCount}\n'
+      '• Today\'s Total Distance: ${briefing.totalTodayKm.toStringAsFixed(1)} km\n',
     );
     if (briefing.insights.isNotEmpty) {
-      buf.writeln('Top attention: ${briefing.insights.first.title}');
+      buf.writeln('• Priority Insight: ${briefing.insights.first.title}');
     }
     return AiChatReply(
       answer: buf.toString().trim(),

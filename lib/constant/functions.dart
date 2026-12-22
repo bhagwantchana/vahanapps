@@ -15,7 +15,8 @@ class Functions {
 
     try {
       final fcm = FirebaseMessaging.instance;
-      final token = await fcm.getToken();
+      final token =
+          await fcm.getToken().timeout(const Duration(seconds: 4));
       if (token != null && token.isNotEmpty) {
         fcmTokenGet = token;
         await LocalStorage.setValue(PreferencesKey.fcmToken, token);

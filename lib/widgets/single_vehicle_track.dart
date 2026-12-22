@@ -46,8 +46,8 @@ export 'package:fleet_monitor/widgets/today_journey_drawer.dart' show vehicleTyp
 /// Status colour from the one status rule — grey/red/green/orange, matching
 /// the map markers. The badges used to pick their colour from isMoving/isIdle,
 /// which both go false on a stale fix and painted an offline vehicle red.
-Color _statusColorFor(VehicleRecord vehicle) {
-  switch (vehicle.statusKey) {
+Color _statusColorForKey(String statusKey) {
+  switch (statusKey) {
     case 'offline':
       return Colors.grey;
     case 'stopped':
@@ -58,6 +58,22 @@ Color _statusColorFor(VehicleRecord vehicle) {
       return Colors.orange;
   }
 }
+
+String _statusLabelForKey(String statusKey) {
+  switch (statusKey) {
+    case 'offline':
+      return 'Offline';
+    case 'stopped':
+      return 'Stopped';
+    case 'moving':
+      return 'Moving';
+    default:
+      return 'Idle';
+  }
+}
+
+Color _statusColorFor(VehicleRecord vehicle) =>
+    _statusColorForKey(vehicle.statusKey);
 
 /// The polyline the map draws is history + live trail stitched together, and
 /// any gap in that chain — an ignition-off pause, a signal hole, the seam
@@ -78,6 +94,37 @@ List<SpeedPoint> newestContinuousRun(List<SpeedPoint> points,
     }
   }
   return start == 0 ? points : points.sublist(start);
+}
+
+/// Stitch fetched history with session-grown live points without creating a
+/// backward zig-zag seam when `_liveTrail` captured an initial point before the
+/// history HTTP query completed.
+List<SpeedPoint> mergeHistoryAndLiveTrail(
+  List<SpeedPoint> history,
+  List<SpeedPoint> live,
+) {
+  if (history.isEmpty) return newestContinuousRun(live);
+  if (live.isEmpty) return newestContinuousRun(history);
+
+  const d = Distance();
+  final merged = <SpeedPoint>[...history];
+  for (final pt in live) {
+    final last = merged.last.p;
+    final step = d.as(LengthUnit.Meter, last, pt.p);
+    if (step < 4.0) continue; // duplicate of history tail
+    if (merged.length >= 2) {
+      final prev = merged[merged.length - 2].p;
+      final prevToLast = d.as(LengthUnit.Meter, prev, last);
+      final prevToPt = d.as(LengthUnit.Meter, prev, pt.p);
+      // If `pt` sits back near `prev` (stale live point recorded before history
+      // finished loading), skip it so the trail never folds backward.
+      if (step < 120 && prevToPt + 4.0 < prevToLast) {
+        continue;
+      }
+    }
+    merged.add(pt);
+  }
+  return newestContinuousRun(merged);
 }
 
 /// A trail vertex with the speed it was driven at — the speed is what lets
@@ -276,15 +323,58 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   int _myStopLeadMetres = 0;
   StopEta? _stopEta;
   Timer? _etaTimer;
+  StatusSmoother _singleStatusSmoother = StatusSmoother();
+  String _lastRenderedStatusKey = '';
+  String _statusSmootherImei = '';
+  Timer? _statusHoldSyncTimer;
+
+  String _resolveUnifiedStatusKey(VehicleRecord vehicle) {
+    if (_statusSmootherImei != vehicle.imei) {
+      _statusSmootherImei = vehicle.imei;
+      _singleStatusSmoother = StatusSmoother();
+    }
+    final keyId = vehicle.id > 0 ? vehicle.id : vehicle.imei.hashCode;
+    final smoothed = _singleStatusSmoother.shownFor(
+      keyId,
+      vehicle.statusKey,
+      DateTime.now().millisecondsSinceEpoch,
+      holdMs: 10000,
+      instant: false,
+      instantOnKeyTransitions: true,
+    );
+    _lastRenderedStatusKey = smoothed;
+    return smoothed;
+  }
 
   @override
   void initState() {
     super.initState();
     _nativeRefresh.start();
+    // Lightweight 1s check so when a 10s StatusSmoother hold expires while no
+    // new packet has arrived, both the map car icon and the summary card below
+    // transition together on the exact same beat.
+    _statusHoldSyncTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final v = context.read<SingleTrackCubit>().state.singleTrackModel?.data;
+      if (v == null) return;
+      final keyId = v.id > 0 ? v.id : v.imei.hashCode;
+      final next = _singleStatusSmoother.shownFor(
+        keyId,
+        v.statusKey,
+        DateTime.now().millisecondsSinceEpoch,
+        holdMs: 10000,
+        instant: false,
+        instantOnKeyTransitions: true,
+      );
+      if (next != _lastRenderedStatusKey) {
+        setState(() => _lastRenderedStatusKey = next);
+      }
+    });
   }
 
   @override
   void dispose() {
+    _statusHoldSyncTimer?.cancel();
     _etaTimer?.cancel();
     _nativeRefresh.dispose();
     super.dispose();
@@ -1171,19 +1261,24 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
           // Load this vehicle's stops + this phone's saved choice once —
           // guarded inside, so re-builds are free.
           _ensureMyStopLoaded(vehicle);
+          final unifiedStatusKey = _resolveUnifiedStatusKey(vehicle);
 
           return Column(
             children: <Widget>[
               Expanded(
-                flex: 5,
+                flex: 46,
                 child: Stack(
                   children: <Widget>[
                     Container(
-                      margin: const EdgeInsets.all(12),
+                      margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        boxShadow: const <BoxShadow>[
-                          BoxShadow(color: Colors.black12, blurRadius: 10),
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: const Color(0xFF0F172A).withValues(alpha: 0.10),
+                            blurRadius: 14,
+                            offset: const Offset(0, 4),
+                          ),
                         ],
                       ),
                       clipBehavior: Clip.antiAlias,
@@ -1194,11 +1289,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                                 // History snapshot + the live-growing session
                                 // trail (SSE/poll-fed) = a route line that
                                 // extends as the vehicle drives, like the web map.
-                                final trail = newestContinuousRun(
-                                  <SpeedPoint>[
-                                    ...(snapshot.data ?? <SpeedPoint>[]),
-                                    ..._liveTrail,
-                                  ],
+                                final trail = mergeHistoryAndLiveTrail(
+                                  snapshot.data ?? const <SpeedPoint>[],
+                                  _liveTrail,
                                 );
                                 return Stack(
                                   children: <Widget>[
@@ -1207,6 +1300,8 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                                         ? GoogleFleetMap(
                                             vehicles: <VehicleRecord>[vehicle],
                                             followVehicleId: vehicle.id,
+                                            followedStatusOverride:
+                                                unifiedStatusKey,
                                             // Tap-to-open is the MAP's own tap
                                             // callback, not a sheet of glass
                                             // over the whole card. The InkWell
@@ -1350,11 +1445,11 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                         ),
                       ),
                     Positioned(
-                      top: 22,
+                      top: 16,
                       right: 22,
                       child: _buildMapOverlayButton(
-                        icon: Icons.open_in_full_rounded,
-                        label: 'Open map', // native mode now opens a native full-screen
+                        icon: LucideIcons.maximize2,
+                        label: 'Full Map',
                         onTap: liveMapUrl.isNotEmpty
                             ? () => _openLiveMap(vehicle)
                             : null,
@@ -1362,14 +1457,10 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                     ),
                     Positioned(
                       left: 22,
-                      bottom: 22,
+                      bottom: 20,
                       child: _buildMapInfoChip(
                         icon: LucideIcons.clock3,
-                        // Relative, from the epoch fix time — NOT createdAt.
-                        // That is the server's own wall clock as a string and
-                        // the box runs UTC, so this chip read 5h30 old the
-                        // moment a fix landed. The full-screen map was fixed;
-                        // this one, the first map the customer opens, was not.
+                        statusColor: _statusColorForKey(unifiedStatusKey),
                         label: vehicle.lastUpdateLabel,
                       ),
                     ),
@@ -1379,52 +1470,52 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                 ),
               ),
               Expanded(
-                flex: 5,
+                flex: 54,
                 child: Container(
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
                   decoration: BoxDecoration(
                     color: Theme.of(context).scaffoldBackgroundColor,
                     borderRadius: const BorderRadius.only(
                       topLeft: Radius.circular(24),
                       topRight: Radius.circular(24),
                     ),
-                    boxShadow: const <BoxShadow>[
+                    boxShadow: <BoxShadow>[
                       BoxShadow(
-                        color: Colors.black12,
-                        blurRadius: 15,
-                        offset: Offset(0, -5),
+                        color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+                        blurRadius: 16,
+                        offset: const Offset(0, -4),
                       ),
                     ],
                   ),
                   child: SafeArea(
                     top: false,
                     child: SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
-                        // Polished Vehicle Summary & Address card matching the
-                        // telemetry and controls cards directly beneath it.
-                        _buildVehicleSummaryCard(vehicle),
-                        const SizedBox(height: 14),
-                        // "My Stop" + ETA — renders nothing until the school
-                        // has defined stops for this route.
-                        _buildMyStopCard(vehicle),
-                        _buildTelemetryCard(vehicle),
-                        const SizedBox(height: 14),
-                        _buildQuickActionsSection(vehicle, settings),
-                        if (state is SingleTrackErrorState) ...<Widget>[
-                          const SizedBox(height: 14),
-                          Text(
-                            state.message,
-                            style: const TextStyle(
-                              color: AppColors.red,
-                              fontWeight: FontWeight.w600,
-                            ),
+                          _buildVehicleSummaryCard(
+                            vehicle,
+                            statusKeyOverride: unifiedStatusKey,
                           ),
+                          const SizedBox(height: 12),
+                          _buildMyStopCard(vehicle),
+                          _buildTelemetryCard(vehicle),
+                          const SizedBox(height: 12),
+                          _buildQuickActionsSection(vehicle, settings),
+                          if (state is SingleTrackErrorState) ...<Widget>[
+                            const SizedBox(height: 12),
+                            Text(
+                              state.message,
+                              style: const TextStyle(
+                                color: AppColors.red,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 24),
                         ],
-                        const SizedBox(height: 28),
-                      ],
-                    ),
+                      ),
                     ),
                   ),
                 ),
@@ -1672,46 +1763,78 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     }
   }
 
-  Widget _buildVehicleSummaryCard(VehicleRecord vehicle) {
+  Widget _buildVehicleSummaryCard(
+    VehicleRecord vehicle, {
+    String? statusKeyOverride,
+  }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final statusColor = _statusColorFor(vehicle);
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final effectiveStatusKey = (statusKeyOverride != null &&
+            statusKeyOverride.isNotEmpty)
+        ? statusKeyOverride
+        : vehicle.statusKey;
+    final statusColor = effectiveStatusKey == 'moving'
+        ? const Color(0xFF2E9D38)
+        : _statusColorForKey(effectiveStatusKey);
+    final brandGreen = const Color(0xFF2E9D38);
     final expiryColor = vehicle.isExpired
-        ? Colors.red.shade600
+        ? const Color(0xFFDC2626)
         : (vehicle.isExpiringSoon
-            ? Colors.orange.shade700
-            : Colors.grey.shade600);
-    final subtitle = vehicle.name.trim().isNotEmpty &&
-            vehicle.name.trim() != vehicle.displayName.trim()
-        ? vehicle.name.trim()
-        : vehicle.typeName.trim();
+            ? const Color(0xFFD97706)
+            : (isDark ? Colors.grey.shade400 : const Color(0xFF475569)));
+    final subtitleParts = <String>[
+      if (vehicle.name.trim().isNotEmpty &&
+          vehicle.name.trim() != vehicle.displayName.trim())
+        vehicle.name.trim(),
+      if (vehicle.typeName.trim().isNotEmpty) vehicle.typeName.trim(),
+    ];
+    final subtitle = subtitleParts.join(' · ');
 
-    Widget actionPill(IconData icon, VoidCallback onTap) => Material(
-      color: AppTheme.primaryBlue.withValues(alpha: 0.08),
-      borderRadius: BorderRadius.circular(9),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(9),
-        child: Padding(
-          padding: const EdgeInsets.all(6.5),
-          child: Icon(icon, size: 14, color: AppTheme.primaryBlue),
-        ),
-      ),
-    );
+    Widget actionPill(IconData icon, String tooltip, VoidCallback onTap) =>
+        Tooltip(
+          message: tooltip,
+          child: Material(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : Colors.white,
+            borderRadius: BorderRadius.circular(9),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(9),
+              child: Container(
+                padding: const EdgeInsets.all(6.5),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.10)
+                        : const Color(0xFFE2E8F0),
+                  ),
+                ),
+                child: Icon(
+                  icon,
+                  size: 13.5,
+                  color: isDark ? Colors.white70 : AppTheme.primaryBlue,
+                ),
+              ),
+            ),
+          ),
+        );
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: isDark ? Colors.white10 : const Color(0xFFEDF1F7),
+          color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
           width: 1,
         ),
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
+            color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
@@ -1719,21 +1842,24 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
               Container(
-                width: 52,
-                height: 52,
-                padding: const EdgeInsets.all(5),
+                width: 48,
+                height: 48,
+                padding: const EdgeInsets.all(6),
                 decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.08),
+                  color: statusColor.withValues(alpha: 0.09),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: statusColor.withValues(alpha: 0.18),
+                    color: statusColor.withValues(alpha: 0.24),
                     width: 1,
                   ),
                 ),
-                child: _buildHeaderVehicleIcon(vehicle),
+                child: _buildHeaderVehicleIcon(
+                  vehicle,
+                  statusKeyOverride: effectiveStatusKey,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1749,10 +1875,11 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: -0.2,
-                              color: Theme.of(context).colorScheme.onSurface,
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
+                              height: 1.15,
+                              color: onSurface,
                             ),
                           ),
                         ),
@@ -1760,11 +1887,15 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 9,
-                            vertical: 4,
+                            vertical: 3.5,
                           ),
                           decoration: BoxDecoration(
-                            color: statusColor.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(20),
+                            color: statusColor.withValues(alpha: 0.11),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: statusColor.withValues(alpha: 0.24),
+                              width: 0.8,
+                            ),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -1779,11 +1910,11 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                               ),
                               const SizedBox(width: 5),
                               Text(
-                                vehicle.statusLabel.toUpperCase(),
+                                _statusLabelForKey(effectiveStatusKey),
                                 style: TextStyle(
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 0.4,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.1,
                                   color: statusColor,
                                 ),
                               ),
@@ -1793,19 +1924,21 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                       ],
                     ),
                     if (subtitle.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 3),
                       Text(
                         subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.grey.shade600,
+                          fontWeight: FontWeight.w500,
+                          color: isDark
+                              ? Colors.grey.shade400
+                              : const Color(0xFF64748B),
                         ),
                       ),
                     ],
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 7),
                     InkWell(
                       onTap: (vehicle.deviceId > 0 &&
                               (context
@@ -1836,13 +1969,21 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                           vertical: 3.5,
                         ),
                         decoration: BoxDecoration(
-                          color: expiryColor.withValues(alpha: 0.08),
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.05)
+                              : (vehicle.isExpired || vehicle.isExpiringSoon
+                                  ? expiryColor.withValues(alpha: 0.08)
+                                  : const Color(0xFFF1F5F9)),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
-                            Icon(LucideIcons.calendar, size: 11, color: expiryColor),
+                            Icon(
+                              LucideIcons.calendar,
+                              size: 11.5,
+                              color: expiryColor,
+                            ),
                             const SizedBox(width: 5),
                             Flexible(
                               child: Text(
@@ -1852,7 +1993,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 11,
-                                  fontWeight: FontWeight.w700,
+                                  fontWeight: FontWeight.w600,
                                   color: expiryColor,
                                 ),
                               ),
@@ -1868,8 +2009,8 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                               const SizedBox(width: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 1.5,
+                                  horizontal: 6.5,
+                                  vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
                                   color: AppTheme.primaryBlue,
@@ -1881,7 +2022,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                                       : AppStrings.of(context).t('recharge'),
                                   style: const TextStyle(
                                     fontSize: 9.5,
-                                    fontWeight: FontWeight.w800,
+                                    fontWeight: FontWeight.w700,
                                     color: Colors.white,
                                   ),
                                 ),
@@ -1897,16 +2038,18 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
             ],
           ),
           if (vehicle.hasLiveLocation) ...<Widget>[
-            const SizedBox(height: 12),
+            const SizedBox(height: 13),
             Container(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 11),
               decoration: BoxDecoration(
                 color: isDark
                     ? Colors.white.withValues(alpha: 0.04)
-                    : const Color(0xFFF6F9FE),
+                    : const Color(0xFFF8FAFC),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: AppTheme.primaryBlue.withValues(alpha: 0.10),
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : const Color(0xFFE2E8F0),
                   width: 1,
                 ),
               ),
@@ -1915,28 +2058,46 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                 children: <Widget>[
                   Row(
                     children: <Widget>[
-                      Icon(
-                        LucideIcons.mapPin,
-                        size: 13.5,
-                        color: AppTheme.primaryBlue,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        AppStrings.of(context).t('current_location'),
-                        style: const TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 0.7,
+                      Container(
+                        padding: const EdgeInsets.all(4.5),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primaryBlue.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: const Icon(
+                          LucideIcons.mapPin,
+                          size: 12.5,
                           color: AppTheme.primaryBlue,
                         ),
                       ),
+                      const SizedBox(width: 7),
+                      Text(
+                        AppStrings.of(context).t('current_location').toUpperCase(),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.6,
+                          color: isDark
+                              ? Colors.grey.shade300
+                              : const Color(0xFF475569),
+                        ),
+                      ),
                       const Spacer(),
-                      actionPill(LucideIcons.copy, () => _copyAddress(vehicle)),
+                      actionPill(
+                        LucideIcons.copy,
+                        'Copy address',
+                        () => _copyAddress(vehicle),
+                      ),
                       const SizedBox(width: 6),
-                      actionPill(LucideIcons.share2, () => _shareAddress(vehicle)),
+                      actionPill(
+                        LucideIcons.share2,
+                        'Share location',
+                        () => _shareAddress(vehicle),
+                      ),
                       const SizedBox(width: 6),
                       actionPill(
                         LucideIcons.maximize2,
+                        'Full details',
                         () => _showFullAddressModal(vehicle),
                       ),
                     ],
@@ -1947,62 +2108,73 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                     longitude: vehicle.longitude,
                     initialAddress: vehicle.cachedAddress,
                     style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurface,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13.5,
-                      height: 1.38,
+                      color: isDark ? Colors.white : const Color(0xFF1E293B),
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13.2,
+                      height: 1.42,
+                      letterSpacing: -0.1,
                     ),
                     maxLines: 3,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 9),
                   Row(
                     children: <Widget>[
                       Icon(
                         LucideIcons.clock3,
                         size: 12,
-                        color: Colors.grey.shade500,
+                        color: isDark
+                            ? Colors.grey.shade400
+                            : const Color(0xFF64748B),
                       ),
                       const SizedBox(width: 5),
                       Expanded(
                         child: Text(
                           '${AppStrings.of(context).t('updated_label')} ${vehicle.lastUpdateLabel}',
                           style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.grey.shade600,
+                            fontSize: 11.2,
+                            fontWeight: FontWeight.w500,
+                            color: isDark
+                                ? Colors.grey.shade400
+                                : const Color(0xFF64748B),
                           ),
                         ),
                       ),
-                      InkWell(
-                        onTap: () => _shareLiveLink(vehicle),
-                        borderRadius: BorderRadius.circular(20),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppTheme.primaryGreen.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              const Icon(
-                                LucideIcons.send,
-                                size: 11,
-                                color: AppTheme.primaryGreen,
+                      Material(
+                        color: brandGreen.withValues(alpha: 0.11),
+                        borderRadius: BorderRadius.circular(999),
+                        child: InkWell(
+                          onTap: () => _shareLiveLink(vehicle),
+                          borderRadius: BorderRadius.circular(999),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4.5,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: brandGreen.withValues(alpha: 0.28),
                               ),
-                              const SizedBox(width: 4),
-                              Text(
-                                AppStrings.of(context).t('share_live'),
-                                style: const TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppTheme.primaryGreen,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(
+                                  LucideIcons.send,
+                                  size: 11,
+                                  color: brandGreen,
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 4.5),
+                                Text(
+                                  AppStrings.of(context).t('share_live'),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: brandGreen,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -2020,15 +2192,15 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   Widget _buildTelemetryCard(VehicleRecord vehicle) {
     final strings = AppStrings.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final mutedText = isDark ? Colors.grey.shade400 : const Color(0xFF64748B);
     final dividerColor = isDark
         ? Colors.white.withValues(alpha: 0.08)
-        : const Color(0xFFE8EEF5);
-    final speedColor =
-        vehicle.isMoving ? AppTheme.primaryGreen : AppTheme.primaryBlue;
+        : const Color(0xFFE2E8F0);
+    const brandGreen = Color(0xFF2E9D38);
+    final speedColor = vehicle.isMoving ? brandGreen : AppTheme.primaryBlue;
     final engineColor =
-        vehicle.engineOn ? AppTheme.primaryGreen : Colors.red;
-    final batteryColor =
-        (vehicle.battery > 0 && vehicle.battery < 20) ? Colors.red : Colors.blue;
+        vehicle.engineOn ? brandGreen : const Color(0xFFDC2626);
     final batteryValue = vehicle.battery > 0
         ? '${vehicle.battery}%'
         : (vehicle.showBatteryVoltage == 1 && vehicle.batteryVoltage > 0
@@ -2054,23 +2226,24 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  Icon(icon, size: 13, color: color),
-                  const SizedBox(width: 4),
+                  Icon(icon, size: 12.5, color: color),
+                  const SizedBox(width: 4.5),
                   Flexible(
                     child: Text(
-                      label,
+                      label.toUpperCase(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade600,
+                        fontSize: 9.8,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.5,
+                        color: mutedText,
                       ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 7),
               if (pill)
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -2078,14 +2251,19 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(20),
+                    color: color.withValues(alpha: 0.11),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: color.withValues(alpha: 0.25),
+                      width: 0.8,
+                    ),
                   ),
                   child: Text(
                     value,
                     style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w900,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.3,
                       color: color,
                     ),
                   ),
@@ -2101,9 +2279,13 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                       Text(
                         value,
                         style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w900,
-                          color: Theme.of(context).colorScheme.onSurface,
+                          fontSize: 19.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.4,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                          color: onSurface,
                         ),
                       ),
                       if (unit.isNotEmpty) ...<Widget>[
@@ -2111,9 +2293,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                         Text(
                           unit,
                           style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.grey.shade600,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: mutedText,
                           ),
                         ),
                       ],
@@ -2126,53 +2308,68 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
       );
     }
 
-    Widget secondaryStat({
+    Widget secondaryTile({
       required IconData icon,
       required Color color,
       required String label,
       required String value,
     }) {
       return Expanded(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 3.5),
+          padding: const EdgeInsets.symmetric(vertical: 8.5, horizontal: 8),
+          decoration: BoxDecoration(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.04)
+                : const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.07)
+                  : const Color(0xFFE2E8F0),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.10),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(icon, size: 13, color: color),
+              Row(
+                children: <Widget>[
+                  Icon(icon, size: 12, color: color),
+                  const SizedBox(width: 4.5),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: mutedText,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 7),
-              Flexible(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade500,
-                      ),
-                    ),
-                    Text(
-                      value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: Theme.of(context).colorScheme.onSurface,
-                      ),
-                    ),
-                  ],
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 12.8,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.2,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                    color: onSurface,
+                  ),
                 ),
               ),
             ],
@@ -2182,19 +2379,19 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+      padding: const EdgeInsets.fromLTRB(11, 14, 11, 12),
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: isDark ? Colors.white10 : const Color(0xFFEDF1F7),
+          color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
           width: 1,
         ),
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
+            color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
@@ -2229,36 +2426,29 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
-            child: Divider(height: 1, thickness: 1, color: dividerColor),
-          ),
-          IntrinsicHeight(
-            child: Row(
-              children: <Widget>[
-                secondaryStat(
-                  icon: LucideIcons.history,
-                  color: Colors.teal,
-                  label: strings.t('last_speed_label'),
-                  value: '${vehicle.lastSpeed.round()} km/h',
-                ),
-                VerticalDivider(width: 1, thickness: 1, color: dividerColor),
-                secondaryStat(
-                  icon: LucideIcons.milestone,
-                  color: Colors.deepPurple,
-                  label: strings.t('odometer_label'),
-                  value:
-                      '${vehicle.currentOdometer > 0 ? vehicle.currentOdometer.toStringAsFixed(0) : '0'} km',
-                ),
-                VerticalDivider(width: 1, thickness: 1, color: dividerColor),
-                secondaryStat(
-                  icon: LucideIcons.batteryCharging,
-                  color: batteryColor,
-                  label: strings.t('battery_label'),
-                  value: batteryValue,
-                ),
-              ],
-            ),
+          const SizedBox(height: 12),
+          Row(
+            children: <Widget>[
+              secondaryTile(
+                icon: LucideIcons.history,
+                color: AppTheme.primaryBlue,
+                label: strings.t('last_speed_label'),
+                value: '${vehicle.lastSpeed.round()} km/h',
+              ),
+              secondaryTile(
+                icon: LucideIcons.milestone,
+                color: const Color(0xFF475569),
+                label: strings.t('odometer_label'),
+                value:
+                    '${vehicle.currentOdometer > 0 ? vehicle.currentOdometer.toStringAsFixed(0) : '0'} km',
+              ),
+              secondaryTile(
+                icon: LucideIcons.batteryCharging,
+                color: brandGreen,
+                label: strings.t('battery'),
+                value: batteryValue,
+              ),
+            ],
           ),
         ],
       ),
@@ -2270,6 +2460,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     VehicleSettingsModel settings,
   ) {
     final strings = AppStrings.of(context);
+    const brandGreen = Color(0xFF2E9D38);
+    const crimson = Color(0xFFDC2626);
+    const slate = Color(0xFF475569);
     final actions = <Widget>[
       if (settings.allowNotifications == 1)
         _buildFixedActionButton(
@@ -2279,16 +2472,14 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
           label: settings.notificationEnabled == 1
               ? strings.t('alerts_on')
               : strings.t('alerts_off'),
-          color: settings.notificationEnabled == 1
-              ? AppTheme.primaryGreen
-              : Colors.red,
+          color: settings.notificationEnabled == 1 ? brandGreen : crimson,
           onTap: () => _toggleNotifications(vehicle),
         ),
       if (settings.allowHistory == 1)
         _buildFixedActionButton(
           icon: Icons.route_rounded,
           label: strings.t('today_path'),
-          color: AppTheme.primaryGreen,
+          color: brandGreen,
           onTap: () => _openHistory(vehicle, autoPlay: true),
         ),
       if (settings.allowEngineControl == 1 && settings.engineCutoff == 1)
@@ -2300,8 +2491,8 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                   ? strings.t('engine_start')
                   : strings.t('engine_stop')),
           color: vehicle.isImmobilizerBusy
-              ? Colors.orange
-              : (vehicle.isImmobilized ? AppTheme.primaryGreen : Colors.red),
+              ? const Color(0xFFD97706)
+              : (vehicle.isImmobilized ? brandGreen : crimson),
           onTap: vehicle.isImmobilizerBusy
               ? null
               : () => _sendEngineCommand(
@@ -2352,13 +2543,13 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
       _buildFixedActionButton(
         icon: LucideIcons.fuel,
         label: strings.t('nearby'),
-        color: AppTheme.primaryGreen,
+        color: brandGreen,
         onTap: () => _openNearbyPois(vehicle),
       ),
       _buildFixedActionButton(
         icon: LucideIcons.gauge,
         label: strings.t('score'),
-        color: AppTheme.primaryGreen,
+        color: brandGreen,
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute<void>(
@@ -2370,39 +2561,38 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
         _buildFixedActionButton(
           icon: LucideIcons.settings,
           label: strings.t('config'),
-          color: Colors.grey.shade700,
+          color: slate,
           onTap: () => _showConfigModal(vehicle),
         ),
       if (settings.allowDocuments == 1)
         _buildFixedActionButton(
           icon: LucideIcons.folderOpen,
           label: strings.t('drawer_documents'),
-          color: Colors.deepPurple,
+          color: slate,
           onTap: () => _openDocuments(vehicle),
         ),
     ];
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final showEngineBadge =
         settings.allowEngineControl == 1 &&
         settings.engineCutoff == 1 &&
         (vehicle.isImmobilizerBusy || vehicle.isImmobilized);
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: Theme.of(context).brightness == Brightness.dark
-              ? Colors.white10
-              : const Color(0xFFEDF1F7),
+          color: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
           width: 1,
         ),
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
+            color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
@@ -2411,12 +2601,22 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
         children: <Widget>[
           Row(
             children: <Widget>[
+              Container(
+                width: 3.5,
+                height: 15,
+                decoration: BoxDecoration(
+                  color: AppTheme.primaryBlue,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              const SizedBox(width: 8),
               Text(
                 'Controls & Tools',
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.onSurface,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13.8,
+                  letterSpacing: -0.2,
                 ),
               ),
               const Spacer(),
@@ -2439,7 +2639,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                         : 'ENGINE CUT',
                     style: TextStyle(
                       fontSize: 9.5,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w700,
                       color: vehicle.isImmobilizerBusy
                           ? Colors.orange.shade800
                           : Colors.red.shade700,
@@ -2451,7 +2651,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
           const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) {
-              const spacing = 8.0;
+              const spacing = 8.5;
               final itemWidth = (constraints.maxWidth - 2 * spacing) / 3;
               return Wrap(
                 spacing: spacing,
@@ -2483,7 +2683,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
           ? Theme.of(context).scaffoldBackgroundColor
           : (isDark
               ? Colors.white.withValues(alpha: 0.04)
-              : const Color(0xFFF8FAFD)),
+              : const Color(0xFFF8FAFC)),
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
         onTap: onTap,
@@ -2495,7 +2695,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
             border: Border.all(
               color: isDisabled
                   ? Colors.transparent
-                  : color.withValues(alpha: 0.14),
+                  : (isDark
+                      ? color.withValues(alpha: 0.22)
+                      : const Color(0xFFE2E8F0)),
               width: 1,
             ),
           ),
@@ -2503,25 +2705,32 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: <Widget>[
               Container(
-                padding: const EdgeInsets.all(7),
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: baseColor.withValues(alpha: 0.10),
-                  shape: BoxShape.circle,
+                  color: baseColor.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(
+                    color: baseColor.withValues(alpha: 0.18),
+                    width: 0.8,
+                  ),
                 ),
-                child: Icon(icon, size: 17, color: baseColor),
+                child: Icon(icon, size: 16.5, color: baseColor),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 6.5),
               Text(
                 label,
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.1,
                   color: isDisabled
                       ? Colors.grey.shade500
-                      : Theme.of(context).colorScheme.onSurface,
+                      : (isDark ? Colors.white : const Color(0xFF1E293B)),
                 ),
               ),
             ],
@@ -2531,8 +2740,17 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     );
   }
 
-  Widget _buildHeaderVehicleIcon(VehicleRecord vehicle) {
-    final color = _statusColorFor(vehicle);
+  Widget _buildHeaderVehicleIcon(
+    VehicleRecord vehicle, {
+    String? statusKeyOverride,
+  }) {
+    final effectiveKey = (statusKeyOverride != null &&
+            statusKeyOverride.isNotEmpty)
+        ? statusKeyOverride
+        : vehicle.statusKey;
+    final color = effectiveKey == 'moving'
+        ? const Color(0xFF2E9D38)
+        : _statusColorForKey(effectiveKey);
     final t = vehicle.typeName.toLowerCase();
     final fallbackIcon = t.contains('truck') || t.contains('lorry')
         ? LucideIcons.truck
@@ -2540,26 +2758,23 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
             ? LucideIcons.bus
             : (t.contains('bike') ||
                     t.contains('cycle') ||
-                    t.contains('scoot'))
+                    t.contains('scoot') ||
+                    t.contains('activa'))
                 ? LucideIcons.bike
                 : LucideIcons.car;
-    final statusUrl = vehicle.statusIconUrl;
-    final baseUrl = vehicle.vehicleIconUrl;
-    if (statusUrl.isEmpty && baseUrl.isEmpty) {
+    final statusUrl = vehicle.statusIconUrlFor(effectiveKey);
+    if (statusUrl.isEmpty) {
       return Icon(fallbackIcon, size: 24, color: color);
     }
+    // Never fall back to `vehicle.vehicleIconUrl` (`car.png`), because the
+    // base server icon is bright BLUE — falling back to it draws a blue car
+    // inside a red/orange/green status box! Use the status-coloured glyph
+    // fallback if offline so colour and status badge always match 100%.
     return CachedNetworkImage(
-      imageUrl: statusUrl.isNotEmpty ? statusUrl : baseUrl,
+      imageUrl: statusUrl,
       fit: BoxFit.contain,
       placeholder: (c, u) => Icon(fallbackIcon, size: 24, color: color),
-      errorWidget: (c, u, e) => baseUrl.isNotEmpty && baseUrl != statusUrl
-          ? CachedNetworkImage(
-              imageUrl: baseUrl,
-              fit: BoxFit.contain,
-              errorWidget: (c2, u2, e2) =>
-                  Icon(fallbackIcon, size: 24, color: color),
-            )
-          : Icon(fallbackIcon, size: 24, color: color),
+      errorWidget: (c, u, e) => Icon(fallbackIcon, size: 24, color: color),
     );
   }
 
@@ -2575,52 +2790,86 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     required String label,
     required VoidCallback? onTap,
   }) {
-    return Material(
-      color: Colors.white.withValues(alpha: 0.92),
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(icon, size: 15, color: AppTheme.primaryBlue),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: const TextStyle(
-                  color: AppTheme.primaryBlue,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.12),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.white.withValues(alpha: 0.95),
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(999),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(icon, size: 13.5, color: AppTheme.primaryBlue),
+                const SizedBox(width: 5.5),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    color: AppTheme.primaryBlue,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.1,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildMapInfoChip({required IconData icon, required String label}) {
+  Widget _buildMapInfoChip({
+    required IconData icon,
+    required String label,
+    Color? statusColor,
+  }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 10.5, vertical: 6.5),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.65),
-        borderRadius: BorderRadius.circular(18),
+        color: const Color(0xFF0F172A).withValues(alpha: 0.76),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.14),
+          width: 0.8,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Icon(icon, size: 13, color: Colors.white),
-          const SizedBox(width: 6),
+          if (statusColor != null) ...<Widget>[
+            Container(
+              width: 6.5,
+              height: 6.5,
+              decoration: BoxDecoration(
+                color: statusColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 6),
+          ] else ...<Widget>[
+            Icon(icon, size: 12.5, color: Colors.white70),
+            const SizedBox(width: 5.5),
+          ],
           Text(
             label,
             style: const TextStyle(
               color: Colors.white,
               fontSize: 11,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.1,
             ),
           ),
         ],
@@ -2852,16 +3101,26 @@ class _NativeLiveMapScreenState extends State<NativeLiveMapScreen> {
     final next = LatLng(vehicle.latitude, vehicle.longitude);
     final kmh = vehicle.speed.toDouble();
     if (_liveTrail.isNotEmpty) {
-      final meters =
-          const Distance().as(LengthUnit.Meter, _liveTrail.last.p, next);
-      // Teleport → fresh trail (no long straight line across the map).
-      if (meters > 2000) {
+      final last = _liveTrail.last.p;
+      final meters = const Distance().as(LengthUnit.Meter, last, next);
+      // Teleport / reconnect gap → start a fresh continuous trail.
+      if (meters > 500) {
         _liveTrail
           ..clear()
           ..add(SpeedPoint(next, kmh));
         return;
       }
-      if (meters < 5) return;
+      if (kmh < 4 && meters < 8) return;
+      if (meters < 4) return;
+      if (_liveTrail.length >= 2) {
+        final anchor = _liveTrail[_liveTrail.length - 2].p;
+        const d = Distance();
+        final aToLast = d.as(LengthUnit.Meter, anchor, last);
+        final aToNext = d.as(LengthUnit.Meter, anchor, next);
+        if (aToNext < 120 && (aToLast + meters) > (aToNext * 1.35 + 8)) {
+          _liveTrail.removeLast();
+        }
+      }
     }
     _liveTrail.add(SpeedPoint(next, kmh));
     if (_liveTrail.length > 300) _liveTrail.removeAt(0);
@@ -2884,8 +3143,7 @@ class _NativeLiveMapScreenState extends State<NativeLiveMapScreen> {
           _measureBar();
           // Same shape as the preview: the road already driven, then the line
           // this screen has grown since it opened.
-          final trail = newestContinuousRun(
-              <SpeedPoint>[..._historyTrail, ..._liveTrail]);
+          final trail = mergeHistoryAndLiveTrail(_historyTrail, _liveTrail);
           return Stack(
             children: <Widget>[
               Positioned.fill(

@@ -1,6 +1,10 @@
 import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:fleet_monitor/constant/app_theme.dart';
+import 'package:fleet_monitor/cubits/alerts_cubit/alerts_cubit.dart';
+import 'package:fleet_monitor/cubits/home_cubit/home_cubit.dart';
+import 'package:fleet_monitor/cubits/home_cubit/home_state.dart';
 import 'package:fleet_monitor/cubits/single_track_cubit/single_track_cubit.dart';
 import 'package:fleet_monitor/cubits/vehicles_cubit/vehicle_cubit.dart';
 import 'package:fleet_monitor/cubits/vehicles_cubit/vehicle_state.dart';
@@ -9,17 +13,65 @@ import 'package:fleet_monitor/models/vehicle_record.dart';
 import 'package:fleet_monitor/services/geofence_monitor_service.dart';
 import 'package:fleet_monitor/services/lifecycle_refresh.dart';
 import 'package:fleet_monitor/widgets/app_logo.dart';
-import 'package:fleet_monitor/widgets/custom_text.dart';
 import 'package:fleet_monitor/widgets/drawer.dart';
 import 'package:fleet_monitor/widgets/live_address_text.dart';
 import 'package:fleet_monitor/widgets/recharge_sheet.dart';
 import 'package:fleet_monitor/widgets/single_vehicle_track.dart';
 import 'package:fleet_monitor/widgets/skeleton.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'package:fleet_monitor/cubits/home_cubit/home_cubit.dart';
-import 'package:fleet_monitor/cubits/home_cubit/home_state.dart';
+
+bool get _isFlutterTest =>
+    WidgetsBinding.instance.runtimeType.toString().contains('Test');
+
+TextStyle _displayFont({
+  required double fontSize,
+  FontWeight fontWeight = FontWeight.w700,
+  Color? color,
+  double? letterSpacing,
+  double? height,
+  List<FontFeature>? fontFeatures,
+}) {
+  final base = TextStyle(
+    fontSize: fontSize,
+    fontWeight: fontWeight,
+    color: color,
+    letterSpacing: letterSpacing,
+    height: height,
+    fontFeatures: fontFeatures,
+  );
+  return _isFlutterTest ? base : GoogleFonts.plusJakartaSans(textStyle: base);
+}
+
+TextStyle _bodyFont({
+  required double fontSize,
+  FontWeight fontWeight = FontWeight.w500,
+  Color? color,
+  double? letterSpacing,
+  double? height,
+  List<FontFeature>? fontFeatures,
+}) {
+  final base = TextStyle(
+    fontSize: fontSize,
+    fontWeight: fontWeight,
+    color: color,
+    letterSpacing: letterSpacing,
+    height: height,
+    fontFeatures: fontFeatures,
+  );
+  return _isFlutterTest ? base : GoogleFonts.inter(textStyle: base);
+}
+
+enum _FleetSortMode {
+  defaultOrder,
+  movingFirst,
+  highestSpeed,
+  highestTodayKm,
+  expiringSoon,
+}
 
 class VehicleListWidget extends StatefulWidget {
   const VehicleListWidget({super.key, this.onSelectTab});
@@ -33,37 +85,38 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
   final TextEditingController _searchController = TextEditingController();
   Timer? _autoRefreshTimer;
   String _searchText = '';
+  String _filterStatus = 'All';
+  _FleetSortMode _sortMode = _FleetSortMode.defaultOrder;
 
   /// The street each card is currently SHOWING (LiveAddressText reports it),
   /// so the card can measure whether the full-address (i) button is needed.
   final Map<int, String> _cardAddresses = <int, String>{};
 
-  /// Name-row icon matched to the vehicle's own type — a Platina wearing a
-  /// car glyph read as a mistake (owner review).
   IconData _typeIcon(String typeName) {
     final t = typeName.toLowerCase();
-    if (t.contains('bike') || t.contains('motor') || t.contains('scoot') ||
-        t.contains('activa') || t.contains('cycle')) {
+    if (t.contains('bike') ||
+        t.contains('motor') ||
+        t.contains('scoot') ||
+        t.contains('activa') ||
+        t.contains('cycle')) {
       return LucideIcons.bike;
     }
     if (t.contains('bus')) return LucideIcons.bus;
-    if (t.contains('truck') || t.contains('lorry') || t.contains('tractor') ||
-        t.contains('trolley') || t.contains('trailer')) {
+    if (t.contains('truck') ||
+        t.contains('lorry') ||
+        t.contains('tractor') ||
+        t.contains('trolley') ||
+        t.contains('trailer')) {
       return LucideIcons.truck;
     }
     return LucideIcons.car;
   }
-  // Auto-refresh the vehicle list every 30 s while in foreground, and on
-  // every app resume. Cancels itself when the app is paused so we don't
-  // burn data / battery while the user isn't looking.
+
   late final LifecycleRefresh _lifecycle = LifecycleRefresh(
     onRefresh: () async {
       if (!mounted) return;
       await context.read<VehicleCubit>().fetchVehicles();
       if (!mounted) return;
-      // Evaluate user-defined geofences against the fresh snapshot. The
-      // service swallows its own errors so a missing zone file / bad data
-      // can never break the refresh loop.
       final vehicles =
           context.read<VehicleCubit>().state.vechileListModel?.data ??
               <VehicleRecord>[];
@@ -99,13 +152,60 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
     super.dispose();
   }
 
-  String _filterStatus = 'All';
+  List<VehicleRecord> _applySort(List<VehicleRecord> list) {
+    if (_sortMode == _FleetSortMode.defaultOrder || list.length <= 1) {
+      return list;
+    }
+    final sorted = List<VehicleRecord>.of(list);
+    int statusRank(String key) {
+      switch (key) {
+        case 'moving':
+          return 0;
+        case 'idle':
+          return 1;
+        case 'stopped':
+          return 2;
+        default:
+          return 3;
+      }
+    }
+
+    switch (_sortMode) {
+      case _FleetSortMode.defaultOrder:
+        break;
+      case _FleetSortMode.movingFirst:
+        sorted.sort((a, b) {
+          final r = statusRank(a.statusKey).compareTo(statusRank(b.statusKey));
+          if (r != 0) return r;
+          return b.speed.compareTo(a.speed);
+        });
+        break;
+      case _FleetSortMode.highestSpeed:
+        sorted.sort((a, b) => b.speed.compareTo(a.speed));
+        break;
+      case _FleetSortMode.highestTodayKm:
+        sorted.sort((a, b) => b.todayKm.compareTo(a.todayKm));
+        break;
+      case _FleetSortMode.expiringSoon:
+        sorted.sort((a, b) {
+          final aDays = a.daysToExpiry ?? 99999;
+          final bDays = b.daysToExpiry ?? 99999;
+          return aDays.compareTo(bDays);
+        });
+        break;
+    }
+    return sorted;
+  }
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final headerBg = Theme.of(context).cardTheme.color ??
+        (isDark ? AppTheme.darkSurface : Colors.white);
+
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      drawer: AppDrawer(onSelectTab: widget.onSelectTab),
+      drawer: AppDrawer(onSelectTab: widget.onSelectTab, activeTab: 1),
       appBar: AppBar(
         elevation: 0,
         leading: Builder(
@@ -115,43 +215,40 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
           ),
         ),
         title: const AppLogo(),
-        actions: [
-          // Same live bell as Home: unread badge from the dashboard model,
-          // tap jumps to the Alerts tab. This one was a dead icon - no
-          // count, no tap - which read as "broken" next to Home's.
+        actions: <Widget>[
           BlocBuilder<HomeCubit, HomeState>(
             builder: (context, state) {
-              final alertCount =
-                  state.dashboardModel?.data?.unreadAlertCount ?? 0;
+              final alertsMetaCount = context
+                  .watch<AlertsCubit?>()
+                  ?.state
+                  .alertListModel
+                  ?.meta
+                  .unreadCount;
+              final alertCount = alertsMetaCount ??
+                  state.dashboardModel?.data?.unreadAlertCount ??
+                  0;
+              final badgeBorderColor =
+                  Theme.of(context).appBarTheme.backgroundColor ?? Colors.white;
               return IconButton(
+                tooltip: AppStrings.of(context).t('tab_alerts'),
                 icon: Stack(
                   clipBehavior: Clip.none,
-                  children: [
-                    Icon(
-                      LucideIcons.bell,
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ),
+                  children: <Widget>[
+                    const Icon(LucideIcons.bell, size: 22),
                     if (alertCount > 0)
                       Positioned(
-                        right: -4,
-                        top: -4,
+                        right: -1,
+                        top: -1,
                         child: Container(
-                          padding: const EdgeInsets.all(2),
+                          width: 9,
+                          height: 9,
                           decoration: BoxDecoration(
-                            color: Colors.red,
-                            borderRadius: BorderRadius.circular(6),
-                            border:
-                                Border.all(color: Colors.white, width: 1.5),
-                          ),
-                          constraints: const BoxConstraints(
-                              minWidth: 14, minHeight: 14),
-                          child: Text(
-                            alertCount > 9 ? '9+' : alertCount.toString(),
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 7,
-                                fontWeight: FontWeight.w900),
-                            textAlign: TextAlign.center,
+                            color: AppColors.red,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: badgeBorderColor,
+                              width: 1.5,
+                            ),
                           ),
                         ),
                       ),
@@ -167,51 +264,74 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
         builder: (context, state) {
           final vehicles = state.vechileListModel?.data ?? <VehicleRecord>[];
           final stats = _calculateStats(vehicles);
-          final filteredVehicles = vehicles.where((vehicle) {
-            final query = _searchText.trim().toLowerCase();
-            final matchesSearch = query.isEmpty ||
-                vehicle.registrationNumber.toLowerCase().contains(query) ||
-                vehicle.name.toLowerCase().contains(query) ||
-                vehicle.imei.toLowerCase().contains(query);
+          final filteredVehicles = _applySort(
+            vehicles.where((vehicle) {
+              final query = _searchText.trim().toLowerCase();
+              final matchesSearch = query.isEmpty ||
+                  vehicle.registrationNumber.toLowerCase().contains(query) ||
+                  vehicle.name.toLowerCase().contains(query) ||
+                  vehicle.imei.toLowerCase().contains(query);
 
-            // Filter on the SAME key the counts are bucketed by, so a chip can
-            // never show a number the list it opens disagrees with.
-            final statusKey = vehicle.statusKey;
-            final matchesStatus = _filterStatus == 'All' ||
-                (_filterStatus == 'Moving' && statusKey == 'moving') ||
-                (_filterStatus == 'Idle' && statusKey == 'idle') ||
-                (_filterStatus == 'Stopped' && statusKey == 'stopped') ||
-                (_filterStatus == 'Offline' && statusKey == 'offline') ||
-                (_filterStatus == 'LowBattery' && _isLowBattery(vehicle)) ||
-                (_filterStatus == 'Overspeed' && _isOverspeed(vehicle));
+              final statusKey = vehicle.statusKey;
+              final matchesStatus = _filterStatus == 'All' ||
+                  (_filterStatus == 'Moving' && statusKey == 'moving') ||
+                  (_filterStatus == 'Idle' && statusKey == 'idle') ||
+                  (_filterStatus == 'Stopped' && statusKey == 'stopped') ||
+                  (_filterStatus == 'Offline' && statusKey == 'offline') ||
+                  (_filterStatus == 'LowBattery' && _isLowBattery(vehicle)) ||
+                  (_filterStatus == 'Overspeed' && _isOverspeed(vehicle));
 
-            return matchesSearch && matchesStatus;
-          }).toList();
+              return matchesSearch && matchesStatus;
+            }).toList(),
+          );
 
           return Column(
             children: <Widget>[
               if (state is VehicleLoggedInState && state.isFromCache)
                 _buildOfflineBanner(state.cachedAge!),
-              _buildTopSearchRow(),
-              _buildStatusFilterRow(stats),
+              Container(
+                decoration: BoxDecoration(
+                  color: headerBg,
+                  border: Border(
+                    bottom: BorderSide(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.07)
+                          : const Color(0xFFE5EAF2),
+                    ),
+                  ),
+                ),
+                child: Column(
+                  children: <Widget>[
+                    _buildTopSearchRow(),
+                    _buildStatusFilterRow(stats),
+                  ],
+                ),
+              ),
               Expanded(
                 child: state is VehicleLoadingState && vehicles.isEmpty
                     ? ListView.builder(
-                        // 6 skeleton rows = 1 viewport's worth. Layout-aware
-                        // placeholders feel premium on slow / first-launch
-                        // networks instead of a lonely centred spinner.
-                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
                         itemCount: 6,
-                        itemBuilder: (context, index) => const SkeletonVehicleRow(),
+                        itemBuilder: (context, index) =>
+                            const SkeletonVehicleRow(),
                       )
                     : RefreshIndicator(
                         onRefresh: _refreshVehicles,
+                        color: AppTheme.primaryBlue,
                         child: filteredVehicles.isEmpty
-                            ? Center(child: CustomText(text: AppStrings.of(context).t('no_vehicles_found')))
+                            ? _buildEmptyState()
                             : ListView.builder(
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                padding: const EdgeInsets.fromLTRB(
+                                  14,
+                                  12,
+                                  14,
+                                  20,
+                                ),
                                 itemCount: filteredVehicles.length,
-                                itemBuilder: (context, index) => _buildModernVehicleCard(filteredVehicles[index]),
+                                itemBuilder: (context, index) =>
+                                    _buildExecutiveVehicleCard(
+                                  filteredVehicles[index],
+                                ),
                               ),
                       ),
               ),
@@ -222,10 +342,109 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
     );
   }
 
-  /// Shown when the fleet came off disk because the network was unreachable.
-  /// Positions from a cached copy must never be passed off as live — the whole
-  /// point of showing them is that "your signal dropped" beats "tracking is
-  /// broken", and that only holds if we say which one it is.
+  Widget _buildEmptyState() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final strings = AppStrings.of(context);
+    final hasActiveFilter =
+        _filterStatus != 'All' || _searchText.trim().isNotEmpty;
+
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 64),
+      children: <Widget>[
+        Center(
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Theme.of(context).cardTheme.color ??
+                  (isDark ? AppTheme.darkSurface : Colors.white),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : const Color(0xFFE5EAF2),
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Container(
+                  width: 50,
+                  height: 50,
+                  decoration: BoxDecoration(
+                    color: AppTheme.primaryBlue.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  child: const Icon(
+                    LucideIcons.car,
+                    size: 23,
+                    color: AppTheme.primaryBlue,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  strings.t('no_vehicles_found'),
+                  textAlign: TextAlign.center,
+                  style: _displayFont(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.2,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                ),
+                if (hasActiveFilter) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Try clearing your search or switching the status filter.',
+                    textAlign: TextAlign.center,
+                    style: _bodyFont(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w400,
+                      height: 1.4,
+                      color: const Color(0xFF64748B),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(11),
+                    onTap: () {
+                      _searchController.clear();
+                      setState(() {
+                        _searchText = '';
+                        _filterStatus = 'All';
+                      });
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.primaryBlue.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(
+                          color: AppTheme.primaryBlue.withValues(alpha: 0.22),
+                        ),
+                      ),
+                      child: Text(
+                        'Show All Vehicles',
+                        style: _displayFont(
+                          fontSize: 12.4,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.primaryBlue,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildOfflineBanner(Duration age) {
     final mins = age.inMinutes;
     final when = mins < 1
@@ -244,7 +463,7 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
           Expanded(
             child: Text(
               'No connection — showing last known positions from $when',
-              style: TextStyle(
+              style: _bodyFont(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
                 color: Colors.orange.shade900,
@@ -263,12 +482,7 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
     int offline = 0;
     int lowBattery = 0;
     int overspeed = 0;
-    for (var v in vehicles) {
-      // Exclusive buckets off the one status rule: moving + idle + stopped +
-      // offline always sums to the fleet. The old chain fell through to
-      // `stopped` for a stale vehicle while the Offline chip counted it too,
-      // so the numbers double-counted AND the Stopped chip opened a shorter
-      // list than its own count.
+    for (final v in vehicles) {
       switch (v.statusKey) {
         case 'moving':
           moving++;
@@ -285,7 +499,7 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
       if (_isLowBattery(v)) lowBattery++;
       if (_isOverspeed(v)) overspeed++;
     }
-    return {
+    return <String, int>{
       'total': vehicles.length,
       'moving': moving,
       'idle': idle,
@@ -296,84 +510,369 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
     };
   }
 
-  // Battery is a 0–100 integer on the device payload. Below 20 flags as
-  // "low" — same threshold used by most fleet tools.
   bool _isLowBattery(VehicleRecord v) => v.battery > 0 && v.battery < 20;
 
-  // Vehicle is currently exceeding its configured overspeed limit. Skip
-  // when no limit set (overspeedLimit <= 0) or the vehicle isn't actually
-  // moving (a stopped car can't be speeding).
   bool _isOverspeed(VehicleRecord v) =>
       v.overspeedLimit > 0 && v.speed > v.overspeedLimit && v.isMoving;
 
   Widget _buildTopSearchRow() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final rowBg = Theme.of(context).cardTheme.color ?? Colors.white;
-    final fieldBg = isDark ? Theme.of(context).colorScheme.surface : Colors.white;
-    final borderColor =
-        isDark ? Colors.white12 : const Color(0xFFE0E0E0);
-    return Container(
-      color: rowBg,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    final fieldBg = isDark
+        ? Colors.white.withValues(alpha: 0.06)
+        : const Color(0xFFF4F6FA);
+    final borderColor = isDark
+        ? Colors.white.withValues(alpha: 0.10)
+        : const Color(0xFFE3E8F0);
+    final sortActive = _sortMode != _FleetSortMode.defaultOrder;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 9),
       child: Row(
-        children: [
+        children: <Widget>[
           Expanded(
             child: Container(
-              height: 45,
+              height: 42,
               decoration: BoxDecoration(
                 color: fieldBg,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: borderColor, width: 1),
               ),
               child: TextField(
                 controller: _searchController,
                 onChanged: (v) => setState(() => _searchText = v),
+                style: _bodyFont(
+                  fontSize: 13.4,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: -0.1,
+                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                ),
                 decoration: InputDecoration(
                   hintText: AppStrings.of(context).t('search_vehicle_hint'),
-                  hintStyle: const TextStyle(fontSize: 14, color: Color(0xFF9E9E9E), fontWeight: FontWeight.w400),
-                  prefixIcon: const Icon(LucideIcons.search, size: 20, color: Color(0xFF9E9E9E)),
+                  hintStyle: _bodyFont(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w400,
+                    color: isDark
+                        ? Colors.white54
+                        : const Color(0xFF8C98A9),
+                  ),
+                  prefixIcon: Icon(
+                    LucideIcons.search,
+                    size: 17,
+                    color: isDark
+                        ? Colors.white60
+                        : const Color(0xFF64748B),
+                  ),
+                  suffixIcon: _searchText.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(
+                            LucideIcons.x,
+                            size: 15,
+                            color: Color(0xFF64748B),
+                          ),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _searchText = '');
+                          },
+                        )
+                      : null,
                   border: InputBorder.none,
                   contentPadding: const EdgeInsets.symmetric(vertical: 10),
                 ),
               ),
             ),
           ),
-          const SizedBox(width: 12),
-          Container(
-            height: 45,
-            width: 45,
-            decoration: BoxDecoration(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.06)
-                  : const Color(0xFFF1F4F8),
-              borderRadius: BorderRadius.circular(10),
+          const SizedBox(width: 9),
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: _showSortSheet,
+              child: Container(
+                height: 42,
+                width: 42,
+                decoration: BoxDecoration(
+                  gradient: sortActive
+                      ? const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: <Color>[
+                            Color(0xFF0F2C4C),
+                            AppTheme.primaryBlue,
+                          ],
+                        )
+                      : null,
+                  color: sortActive ? null : fieldBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: sortActive
+                        ? AppTheme.primaryBlue.withValues(alpha: 0.4)
+                        : borderColor,
+                  ),
+                ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: <Widget>[
+                    Icon(
+                      LucideIcons.arrowUpDown,
+                      size: 17,
+                      color: sortActive
+                          ? Colors.white
+                          : (isDark
+                              ? Colors.white70
+                              : const Color(0xFF334155)),
+                    ),
+                    if (sortActive)
+                      Positioned(
+                        right: 8,
+                        top: 8,
+                        child: Container(
+                          width: 6,
+                          height: 6,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF58BF5B),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
-            child: const Icon(LucideIcons.slidersHorizontal, size: 20),
           ),
         ],
       ),
     );
   }
 
+  void _showSortSheet() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final options = <(_FleetSortMode, IconData, String, String)>[
+      (
+        _FleetSortMode.defaultOrder,
+        LucideIcons.list,
+        'Default Fleet Order',
+        'Original account vehicle sequence',
+      ),
+      (
+        _FleetSortMode.movingFirst,
+        LucideIcons.navigation,
+        'Moving Vehicles First',
+        'Running → Idle → Stopped → Offline',
+      ),
+      (
+        _FleetSortMode.highestSpeed,
+        LucideIcons.gauge,
+        'Highest Live Speed',
+        'Fastest moving vehicles at the top',
+      ),
+      (
+        _FleetSortMode.highestTodayKm,
+        LucideIcons.milestone,
+        'Highest Today Distance',
+        'Most active vehicles by today\'s KM',
+      ),
+      (
+        _FleetSortMode.expiringSoon,
+        LucideIcons.calendarClock,
+        'Plan Expiring Soon',
+        'Nearest renewal dates at the top',
+      ),
+    ];
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Theme.of(context).cardTheme.color ??
+          (isDark ? AppTheme.darkSurface : Colors.white),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withValues(alpha: 0.3),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              Row(
+                children: <Widget>[
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primaryBlue.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: const Icon(
+                      LucideIcons.arrowUpDown,
+                      size: 17,
+                      color: AppTheme.primaryBlue,
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Text(
+                    'Sort Fleet List',
+                    style: _displayFont(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.25,
+                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              ...options.map((opt) {
+                final selected = _sortMode == opt.$1;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _sortMode = opt.$1);
+                      Navigator.pop(sheetCtx);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 13,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? AppTheme.primaryBlue.withValues(
+                                alpha: isDark ? 0.24 : 0.08,
+                              )
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: selected
+                              ? AppTheme.primaryBlue.withValues(alpha: 0.30)
+                              : Colors.transparent,
+                        ),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            opt.$2,
+                            size: 18,
+                            color: selected
+                                ? const Color(0xFF43AD47)
+                                : Colors.grey.shade500,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  opt.$3,
+                                  style: _displayFont(
+                                    fontSize: 13.8,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: -0.1,
+                                    color: isDark
+                                        ? Colors.white
+                                        : const Color(0xFF0F172A),
+                                  ),
+                                ),
+                                const SizedBox(height: 1.5),
+                                Text(
+                                  opt.$4,
+                                  style: _bodyFont(
+                                    fontSize: 11.8,
+                                    fontWeight: FontWeight.w400,
+                                    color: Colors.grey.shade500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (selected)
+                            const Icon(
+                              LucideIcons.checkCircle2,
+                              size: 18,
+                              color: Color(0xFF43AD47),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildStatusFilterRow(Map<String, int> stats) {
     final strings = AppStrings.of(context);
-    final rowBg = Theme.of(context).cardTheme.color ?? Colors.white;
-    // (filterKey, localisedLabel, count, accentColor)
+    final lowBattCount = stats['lowBattery']!;
+    final overspeedCount = stats['overspeed']!;
+
     final chips = <(String, String, int, Color)>[
-      ('All', strings.t('filter_all'), stats['total']!, const Color(0xFF003366)),
-      ('Moving', strings.t('status_moving'), stats['moving']!, Colors.green),
-      ('Idle', strings.t('status_idle'), stats['idle']!, Colors.orange),
-      ('Stopped', strings.t('status_stopped'), stats['stopped']!, Colors.red),
-      ('Offline', strings.t('filter_offline'), stats['offline']!, Colors.grey),
-      ('LowBattery', strings.t('filter_low_battery'), stats['lowBattery']!, Colors.deepOrange),
-      ('Overspeed', 'Overspeed', stats['overspeed']!, Colors.red.shade700),
+      (
+        'All',
+        strings.t('filter_all'),
+        stats['total']!,
+        const Color(0xFF16355B),
+      ),
+      (
+        'Moving',
+        strings.t('status_moving'),
+        stats['moving']!,
+        const Color(0xFF3AA640),
+      ),
+      (
+        'Idle',
+        strings.t('status_idle'),
+        stats['idle']!,
+        const Color(0xFFE58A00),
+      ),
+      (
+        'Stopped',
+        strings.t('status_stopped'),
+        stats['stopped']!,
+        const Color(0xFFDC2626),
+      ),
+      (
+        'Offline',
+        strings.t('filter_offline'),
+        stats['offline']!,
+        const Color(0xFF64748B),
+      ),
+      if (lowBattCount > 0 || _filterStatus == 'LowBattery')
+        (
+          'LowBattery',
+          strings.t('filter_low_battery'),
+          lowBattCount,
+          const Color(0xFFEA580C),
+        ),
+      if (overspeedCount > 0 || _filterStatus == 'Overspeed')
+        (
+          'Overspeed',
+          'Overspeed',
+          overspeedCount,
+          const Color(0xFFB91C1C),
+        ),
     ];
-    return Container(
-      color: rowBg,
-      height: 48,
+    return SizedBox(
+      height: 41,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 9),
         children: chips
             .map((c) => _buildFilterChip(c.$1, c.$2, c.$3, c.$4))
             .toList(),
@@ -381,323 +880,473 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
     );
   }
 
-  Widget _buildFilterChip(String filterKey, String label, int count, Color color) {
+  Widget _buildFilterChip(
+    String filterKey,
+    String label,
+    int count,
+    Color color,
+  ) {
     final isSelected = _filterStatus == filterKey;
-    final activeColor = filterKey == 'All' ? const Color(0xFF001F3F) : color;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final chipBg = isDark
         ? Colors.white.withValues(alpha: 0.06)
-        : Colors.white;
-    final chipBorder = isDark ? Colors.white24 : const Color(0xFFE0E0E0);
-    final chipFg = isDark ? Colors.white : Colors.black87;
+        : const Color(0xFFF4F6FA);
+    final chipBorder = isDark
+        ? Colors.white.withValues(alpha: 0.12)
+        : const Color(0xFFE3E8F0);
+    final chipFg = isDark ? Colors.white : const Color(0xFF334155);
 
     return GestureDetector(
-      onTap: () => setState(() => _filterStatus = filterKey),
-      child: Container(
-        margin: const EdgeInsets.only(right: 12, bottom: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      onTap: () {
+        if (_filterStatus != filterKey) {
+          HapticFeedback.selectionClick();
+          setState(() => _filterStatus = filterKey);
+        }
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        margin: const EdgeInsets.only(right: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 11.5, vertical: 5),
         decoration: BoxDecoration(
-          color: isSelected ? activeColor : chipBg,
-          borderRadius: BorderRadius.circular(20),
+          color: isSelected ? color : chipBg,
+          borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: isSelected ? activeColor : chipBorder,
+            color: isSelected ? color : chipBorder,
             width: 1,
           ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          children: [
+          children: <Widget>[
+            if (filterKey != 'All') ...<Widget>[
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: isSelected ? Colors.white : color,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 5.5),
+            ],
             Text(
               label,
-              style: TextStyle(
+              style: _bodyFont(
                 color: isSelected ? Colors.white : chipFg,
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
+                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                fontSize: 12.3,
+                letterSpacing: -0.1,
               ),
             ),
-            if (count > 0 || filterKey == 'All') ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? Colors.white.withValues(alpha: 0.2)
-                      : activeColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  count.toString(),
-                  style: TextStyle(
-                    color: isSelected ? Colors.white : activeColor,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
+            const SizedBox(width: 6),
+            Text(
+              count.toString(),
+              style: _displayFont(
+                color: isSelected
+                    ? Colors.white.withValues(alpha: 0.90)
+                    : (count > 0
+                        ? color
+                        : (isDark
+                            ? Colors.white38
+                            : const Color(0xFF94A3B8))),
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const <FontFeature>[
+                  FontFeature.tabularFigures(),
+                ],
               ),
-            ],
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildModernVehicleCard(VehicleRecord vehicle) {
+  /// Clean, uncluttered 4-zone executive card arrangement:
+  /// 1. Top Identity Bar: Vehicle Avatar + Registration Plate & Subtitle + Status Pill
+  /// 2. Full-Width Location Row: Edge-to-edge 2-line street address (never squeezed by buttons)
+  /// 3. Unified Telemetry Strip: Single sleek 4-column hairline-divided bar (no nested box clutter)
+  /// 4. Crisp Footer Bar: Updated timestamp on left <-> Glossy Track button on right
+  Widget _buildExecutiveVehicleCard(VehicleRecord vehicle) {
     final statusColor = getStatusColor(vehicle.statusLabel);
     final strings = AppStrings.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardBg = Theme.of(context).cardTheme.color ?? Colors.white;
-    final titleColor = isDark ? Colors.white : const Color(0xFF1A1A1A);
+    final cardBg = Theme.of(context).cardTheme.color ??
+        (isDark ? AppTheme.darkSurface : Colors.white);
+    final titleColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final subColor = isDark
+        ? Colors.white.withValues(alpha: 0.62)
+        : const Color(0xFF64748B);
+    final hairline = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : const Color(0xFFE8EEF5);
+
+    final reg = vehicle.registrationNumber.trim();
+    final rawName = vehicle.name.trim();
+    final hasDistinctName =
+        rawName.isNotEmpty && rawName.toLowerCase() != reg.toLowerCase();
+    final typeLabel = vehicle.typeName.trim();
+    final subtitleParts = <String>[
+      if (hasDistinctName) rawName,
+      if (typeLabel.isNotEmpty) typeLabel,
+    ];
+    final subtitleText = subtitleParts.join('  ·  ');
+
     return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(16),
+      margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
         color: cardBg,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 12, offset: const Offset(0, 4))],
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : const Color(0xFFE4EBF3),
+          width: 1,
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: isDark
+                ? Colors.black.withValues(alpha: 0.24)
+                : const Color(0xFF0F172A).withValues(alpha: 0.04),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              _buildVehicleImage(vehicle),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 4,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // The number itself is a second door to the same page
-                    // Track opens - same handler, and GestureDetector draws
-                    // NOTHING, so the text, font and layout stay pixel-equal.
-                    GestureDetector(
-                      onTap: () => _navigateToDetail(vehicle),
-                      child: Text(vehicle.registrationNumber, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: titleColor)),
-                    ),
-                    if (vehicle.showExpiryBadge) ...<Widget>[
-                      const SizedBox(height: 5),
-                      GestureDetector(
-                        onTap: () {
-                          final rechargeEnabled = context
-                                  .read<HomeCubit>()
-                                  .state
-                                  .dashboardModel
-                                  ?.data
-                                  ?.appRechargeEnabled ??
-                              true;
-                          if (!rechargeEnabled) return;
-                          final all = context
-                                  .read<VehicleCubit>()
-                                  .state
-                                  .vechileListModel
-                                  ?.data ??
-                              <VehicleRecord>[vehicle];
-                          RechargeSheet.show(
-                            context,
-                            vehicles: all,
-                            preselectedDeviceId: vehicle.deviceId,
-                          );
-                        },
-                        child: _buildExpiryBadge(vehicle),
-                      ),
-                    ],
-                    const SizedBox(height: 4),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(width: 6, height: 6, decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle)),
-                          const SizedBox(width: 6),
-                          Text(_localizedStatus(strings, vehicle.statusLabel), style: TextStyle(color: statusColor, fontWeight: FontWeight.w800, fontSize: 11)),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => _navigateToDetail(vehicle),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 13, 14, 11),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                // ── 1. HEADER: Vehicle Icon + Reg/Name + Status Pill ──
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: <Widget>[
+                    _buildVehicleImage(vehicle, statusColor, isDark),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Flexible(
+                                child: Text(
+                                  reg.isNotEmpty ? reg : vehicle.displayName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: _displayFont(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 15.8,
+                                    letterSpacing: -0.2,
+                                    height: 1.15,
+                                    color: titleColor,
+                                  ),
+                                ),
+                              ),
+                              if (vehicle.showExpiryBadge) ...<Widget>[
+                                const SizedBox(width: 7),
+                                GestureDetector(
+                                  onTap: () => _openRechargeForVehicle(vehicle),
+                                  child: _buildExpiryBadge(vehicle),
+                                ),
+                              ],
+                            ],
+                          ),
+                          if (subtitleText.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 3.5),
+                            Row(
+                              children: <Widget>[
+                                Icon(
+                                  _typeIcon(vehicle.typeName),
+                                  size: 13,
+                                  color: subColor,
+                                ),
+                                const SizedBox(width: 5),
+                                Expanded(
+                                  child: Text(
+                                    subtitleText,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: _bodyFont(
+                                      fontSize: 12.2,
+                                      fontWeight: FontWeight.w500,
+                                      letterSpacing: -0.05,
+                                      color: subColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     ),
+                    const SizedBox(width: 8),
+                    _buildStatusBadge(vehicle, strings, statusColor, isDark),
                   ],
                 ),
-              ),
-              Container(width: 1, height: 35, color: const Color(0xFFF1F4F8)),
-              const SizedBox(width: 16),
-              // Name + type live up here now; the address moved to the wide
-              // bottom row where a full address actually fits (owner ask).
-              Expanded(
-                flex: 4,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(_typeIcon(vehicle.typeName), size: 16, color: Colors.grey),
-                        const SizedBox(width: 7),
-                        Expanded(
-                          child: Text(
-                            (vehicle.name.isNotEmpty && vehicle.name != vehicle.registrationNumber) ? vehicle.name : '—',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 13.5, color: Colors.grey.shade800, fontWeight: FontWeight.w800),
+
+                // ── 2. FULL-WIDTH ADDRESS ROW ──
+                const SizedBox(height: 11),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final addressStyle = _bodyFont(
+                      fontSize: 12.8,
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.88)
+                          : const Color(0xFF1E293B),
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: -0.1,
+                      height: 1.38,
+                    );
+                    final address =
+                        _cardAddresses[vehicle.id] ?? vehicle.cachedAddress;
+                    var truncated = false;
+                    if (address.trim().isNotEmpty) {
+                      final painter = TextPainter(
+                        text: TextSpan(text: address, style: addressStyle),
+                        maxLines: 2,
+                        textDirection: TextDirection.ltr,
+                        textScaler: MediaQuery.textScalerOf(context),
+                      )..layout(maxWidth: constraints.maxWidth - 34);
+                      truncated = painter.didExceedMaxLines;
+                    }
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Container(
+                          width: 24,
+                          height: 24,
+                          margin: const EdgeInsets.only(top: 1),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primaryBlue.withValues(
+                              alpha: isDark ? 0.20 : 0.08,
+                            ),
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: const Icon(
+                            LucideIcons.mapPin,
+                            size: 13,
+                            color: AppTheme.primaryBlue,
                           ),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    Row(
-                      children: [
-                        Icon(LucideIcons.tag, size: 14, color: Colors.grey),
-                        const SizedBox(width: 7),
+                        const SizedBox(width: 8.5),
                         Expanded(
-                          child: Text(
-                            vehicle.typeName.isNotEmpty ? vehicle.typeName : '—',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontWeight: FontWeight.w600),
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: LiveAddressText(
+                              latitude: vehicle.latitude,
+                              longitude: vehicle.longitude,
+                              initialAddress: vehicle.cachedAddress,
+                              style: addressStyle,
+                              maxLines: 2,
+                              onAddressChanged: (value) {
+                                if (_cardAddresses[vehicle.id] == value) {
+                                  return;
+                                }
+                                setState(
+                                  () => _cardAddresses[vehicle.id] = value,
+                                );
+                              },
+                            ),
                           ),
                         ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(child: _buildMetricTile(LucideIcons.gauge, '${vehicle.speed.round()}', 'km/h', strings.t('speed_label'), Colors.blue)),
-              const SizedBox(width: 6),
-              Expanded(child: _buildMetricTile(LucideIcons.navigation, vehicle.todayKm.toStringAsFixed(1), 'km', strings.t('today_km_label'), AppTheme.primaryBlue)),
-              const SizedBox(width: 6),
-              Expanded(child: _buildMetricTile(LucideIcons.history, '${vehicle.lastSpeed.round()}', 'km/h', strings.t('last_speed_label'), Colors.teal)),
-              const SizedBox(width: 6),
-              Expanded(child: _buildMetricTile(LucideIcons.power, vehicle.engineOn ? strings.t('on') : strings.t('off'), '', strings.t('engine'), vehicle.engineOn ? Colors.green : Colors.red)),
-            ],
-          ),
-          const SizedBox(height: 16),
-          const Divider(height: 1, color: Color(0xFFF1F4F8)),
-          const SizedBox(height: 12),
-          // FULL address down here — the card's whole width minus the Track
-          // button, wrapping to two lines, with "Updated …" beneath it.
-          // Owner ask: the one-line top slot kept truncating real addresses.
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        // The full-address (i) button earns its place ONLY
-                        // when the address genuinely doesn't fit in two
-                        // lines here (owner ask: a fully visible address
-                        // needs no expander). Measured with the exact
-                        // style/scale the Text will use.
-                        final addressStyle = TextStyle(fontSize: 11.5, color: Colors.grey.shade600, fontWeight: FontWeight.w600, height: 1.3);
-                        final address = _cardAddresses[vehicle.id] ?? vehicle.cachedAddress;
-                        var truncated = false;
-                        if (address.trim().isNotEmpty) {
-                          final painter = TextPainter(
-                            text: TextSpan(text: address, style: addressStyle),
-                            maxLines: 2,
-                            textDirection: TextDirection.ltr,
-                            textScaler: MediaQuery.textScalerOf(context),
-                          )..layout(maxWidth: constraints.maxWidth - 14 - 6);
-                          truncated = painter.didExceedMaxLines;
-                        }
-                        return Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.only(top: 1),
-                              child: Icon(LucideIcons.mapPin, size: 14, color: Colors.grey),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: LiveAddressText(
-                                latitude: vehicle.latitude,
-                                longitude: vehicle.longitude,
-                                initialAddress: vehicle.cachedAddress,
-                                style: addressStyle,
-                                maxLines: 2,
-                                onAddressChanged: (value) {
-                                  if (_cardAddresses[vehicle.id] == value) return;
-                                  setState(() => _cardAddresses[vehicle.id] = value);
-                                },
-                              ),
-                            ),
-                            if (truncated) ...[
-                              const SizedBox(width: 8),
-                              GestureDetector(
-                                onTap: () => _showFullAddressModal(vehicle),
-                                child: Icon(
-                                  LucideIcons.info,
-                                  size: 16,
-                                  color: AppTheme.primaryBlue,
+                        if (truncated) ...<Widget>[
+                          const SizedBox(width: 6),
+                          GestureDetector(
+                            onTap: () => _showFullAddressModal(vehicle),
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 3),
+                              child: Icon(
+                                LucideIcons.info,
+                                size: 15.5,
+                                color: AppTheme.primaryBlue.withValues(
+                                  alpha: 0.85,
                                 ),
                               ),
-                              const SizedBox(width: 6),
-                            ],
-                          ],
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Icon(LucideIcons.clock, size: 12, color: Colors.grey),
-                        const SizedBox(width: 6),
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
+                ),
+
+                // ── 3. UNIFIED 4-COLUMN TELEMETRY BAR (No Box-ception!) ──
+                const SizedBox(height: 11),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 8.5,
+                    horizontal: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.04)
+                        : const Color(0xFFF7F9FC),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: hairline),
+                  ),
+                  child: IntrinsicHeight(
+                    child: Row(
+                      children: <Widget>[
                         Expanded(
-                          child: Text(
-                            '${strings.t('updated_label')} ${_formatUpdatedAtShort(vehicle, strings)}',
-                            style: TextStyle(fontSize: 10, color: Colors.grey.shade500, fontWeight: FontWeight.w500),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          child: _buildTelemetryColumn(
+                            label: strings.t('speed_label'),
+                            value: '${vehicle.speed.round()}',
+                            unit: 'km/h',
+                            isDark: isDark,
+                            valueColor: vehicle.isMoving
+                                ? const Color(0xFF2E9D38)
+                                : null,
+                          ),
+                        ),
+                        VerticalDivider(
+                          width: 1,
+                          thickness: 1,
+                          color: hairline,
+                        ),
+                        Expanded(
+                          child: _buildTelemetryColumn(
+                            label: strings.t('today_km_label'),
+                            value: vehicle.todayKm.toStringAsFixed(1),
+                            unit: 'km',
+                            isDark: isDark,
+                          ),
+                        ),
+                        VerticalDivider(
+                          width: 1,
+                          thickness: 1,
+                          color: hairline,
+                        ),
+                        Expanded(
+                          child: _buildTelemetryColumn(
+                            label: strings.t('last_speed_label'),
+                            value: '${vehicle.lastSpeed.round()}',
+                            unit: 'km/h',
+                            isDark: isDark,
+                          ),
+                        ),
+                        VerticalDivider(
+                          width: 1,
+                          thickness: 1,
+                          color: hairline,
+                        ),
+                        Expanded(
+                          child: _buildTelemetryColumn(
+                            label: strings.t('engine'),
+                            value: vehicle.engineOn
+                                ? strings.t('on')
+                                : strings.t('off'),
+                            unit: '',
+                            isDark: isDark,
+                            valueColor: vehicle.engineOn
+                                ? const Color(0xFF2E9D38)
+                                : const Color(0xFFDC2626),
                           ),
                         ),
                       ],
                     ),
+                  ),
+                ),
+
+                // ── 4. CLEAN FOOTER: Updated Timestamp <-> Track Button ──
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Icon(
+                      LucideIcons.clock,
+                      size: 12,
+                      color: subColor,
+                    ),
+                    const SizedBox(width: 5.5),
+                    Expanded(
+                      child: Text(
+                        '${strings.t('updated_label')} ${_formatUpdatedAtShort(vehicle, strings)}',
+                        style: _bodyFont(
+                          fontSize: 11.2,
+                          color: subColor,
+                          fontWeight: FontWeight.w400,
+                          letterSpacing: -0.05,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    _buildTrackActionPill(
+                      strings.t('track'),
+                      () => _navigateToDetail(vehicle),
+                    ),
                   ],
                 ),
-              ),
-              const SizedBox(width: 12),
-              _buildBtn(LucideIcons.navigation, strings.t('track'), const Color(0xFFE3F2FD), Colors.blue, () => _navigateToDetail(vehicle)),
-            ],
+              ],
+            ),
           ),
-        ],
+        ),
       ),
     );
   }
 
-  /// Red "X days left" / "Expired" pill for the device/plan subscription
-  /// expiry. Only rendered when the vehicle is within the 7-day window or
-  /// already expired (vehicle.showExpiryBadge). Expired = solid red; expiring
-  /// soon = red text on a light-red tint.
-  Widget _buildExpiryBadge(VehicleRecord vehicle) {
-    final bool expired = vehicle.isExpired;
-    const Color red = Color(0xFFE53935);
+  void _openRechargeForVehicle(VehicleRecord vehicle) {
+    final rechargeEnabled = context
+            .read<HomeCubit>()
+            .state
+            .dashboardModel
+            ?.data
+            ?.appRechargeEnabled ??
+        true;
+    if (!rechargeEnabled) return;
+    final all = context.read<VehicleCubit>().state.vechileListModel?.data ??
+        <VehicleRecord>[vehicle];
+    RechargeSheet.show(
+      context,
+      vehicles: all,
+      preselectedDeviceId: vehicle.deviceId,
+    );
+  }
+
+  Widget _buildStatusBadge(
+    VehicleRecord vehicle,
+    AppStrings strings,
+    Color statusColor,
+    bool isDark,
+  ) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 9.5, vertical: 4.5),
       decoration: BoxDecoration(
-        color: expired ? red : red.withValues(alpha: 0.12),
+        color: statusColor.withValues(alpha: isDark ? 0.18 : 0.09),
         borderRadius: BorderRadius.circular(8),
-        border: expired
-            ? null
-            : Border.all(color: red.withValues(alpha: 0.55), width: 0.8),
+        border: Border.all(
+          color: statusColor.withValues(alpha: 0.25),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Icon(
-            expired ? Icons.error_outline_rounded : Icons.access_time_rounded,
-            size: 12,
-            color: expired ? Colors.white : red,
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: statusColor,
+              shape: BoxShape.circle,
+            ),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 5.5),
           Text(
-            vehicle.expiryBadgeLabel,
-            style: TextStyle(
-              color: expired ? Colors.white : red,
-              fontWeight: FontWeight.w800,
-              fontSize: 10,
+            _localizedStatus(strings, vehicle.statusLabel),
+            style: _displayFont(
+              color: statusColor,
+              fontWeight: FontWeight.w600,
+              fontSize: 11.3,
+              letterSpacing: 0.05,
             ),
           ),
         ],
@@ -705,87 +1354,64 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
     );
   }
 
-  Widget _buildVehicleImage(VehicleRecord vehicle) {
-    return Container(
-      width: 50,
-      height: 50,
-      decoration: BoxDecoration(color: const Color(0xFFF1F4F8), borderRadius: BorderRadius.circular(10)),
-      // Status-coloured vehicle icon (green/orange/red/grey), same as the map.
-      // Falls back to the plain icon if the status variant is missing.
-      child: CachedNetworkImage(
-        imageUrl: vehicle.statusIconUrl,
-        fit: BoxFit.contain,
-        errorWidget: (c, u, e) => CachedNetworkImage(
-          imageUrl: vehicle.vehicleIconUrl,
-          fit: BoxFit.contain,
-          errorWidget: (c, u, e) =>
-              Icon(LucideIcons.truck, color: Colors.blue, size: 20),
-        ),
-      ),
-    );
-  }
+  Widget _buildTelemetryColumn({
+    required String label,
+    required String value,
+    required String unit,
+    required bool isDark,
+    Color? valueColor,
+  }) {
+    final labelCol = isDark
+        ? Colors.white.withValues(alpha: 0.54)
+        : const Color(0xFF64748B);
+    final valCol =
+        valueColor ?? (isDark ? Colors.white : const Color(0xFF0F172A));
 
-  Widget _buildMetricTile(IconData icon, String val, String unit, String label, Color color) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final tileBg = isDark
-        ? Colors.white.withValues(alpha: 0.06)
-        : const Color(0xFFF1F4F8);
-    final valColor = isDark ? Colors.white : const Color(0xFF1A1A1A);
-    return Container(
-      height: 56,
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-      decoration: BoxDecoration(color: tileBg, borderRadius: BorderRadius.circular(12)),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 12, color: color),
-              const SizedBox(width: 4),
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    label.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 8,
-                      color: Colors.grey.shade500,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.2,
-                    ),
-                    maxLines: 1,
-                  ),
-                ),
-              ),
-            ],
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: _bodyFont(
+              fontSize: 10.4,
+              fontWeight: FontWeight.w500,
+              letterSpacing: -0.05,
+              color: labelCol,
+            ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 3),
           FittedBox(
             fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.baseline,
               textBaseline: TextBaseline.alphabetic,
-              children: [
+              children: <Widget>[
                 Text(
-                  val,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 15,
-                    color: valColor,
+                  value,
+                  style: _displayFont(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.25,
+                    color: valCol,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
                   ),
                 ),
-                if (unit.isNotEmpty) ...[
+                if (unit.isNotEmpty) ...<Widget>[
                   const SizedBox(width: 2),
                   Text(
                     unit,
-                    style: const TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.grey,
+                    style: _bodyFont(
+                      fontSize: 9.8,
+                      fontWeight: FontWeight.w500,
+                      color: labelCol,
                     ),
                   ),
                 ],
@@ -797,32 +1423,115 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
     );
   }
 
-  Widget _buildBtn(IconData icon, String label, Color bg, Color color, VoidCallback onTap) {
-    return GestureDetector(
+  Widget _buildExpiryBadge(VehicleRecord vehicle) {
+    final bool expired = vehicle.isExpired;
+    const Color red = Color(0xFFE53935);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2),
+      decoration: BoxDecoration(
+        color: expired ? red : red.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(6),
+        border: expired
+            ? null
+            : Border.all(color: red.withValues(alpha: 0.45), width: 0.8),
+      ),
+      child: Text(
+        vehicle.expiryBadgeLabel,
+        style: _displayFont(
+          color: expired ? Colors.white : red,
+          fontWeight: FontWeight.w600,
+          fontSize: 9.8,
+          letterSpacing: 0.05,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVehicleImage(
+    VehicleRecord vehicle,
+    Color statusColor,
+    bool isDark,
+  ) {
+    return Container(
+      width: 46,
+      height: 46,
+      padding: const EdgeInsets.all(5.5),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.06)
+            : const Color(0xFFF5F7FB),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(
+          color: statusColor.withValues(alpha: 0.28),
+          width: 1,
+        ),
+      ),
+      child: CachedNetworkImage(
+        imageUrl: vehicle.statusIconUrl,
+        fit: BoxFit.contain,
+        errorWidget: (c, u, e) => CachedNetworkImage(
+          imageUrl: vehicle.vehicleIconUrl,
+          fit: BoxFit.contain,
+          errorWidget: (c, u, e) => Icon(
+            _typeIcon(vehicle.typeName),
+            color: statusColor,
+            size: 19,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTrackActionPill(String label, VoidCallback onTap) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(9),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
+        height: 31,
+        padding: const EdgeInsets.symmetric(horizontal: 11.5),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: <Color>[
+              Color(0xFF58BF5B),
+              Color(0xFF43AD47),
+              Color(0xFF349838),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(9),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: const Color(0xFF349838).withValues(alpha: 0.20),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
         child: Row(
-          children: [
-            Icon(icon, size: 14, color: color),
-            const SizedBox(width: 6),
-            Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w900, fontSize: 11)),
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const Icon(
+              LucideIcons.navigation,
+              size: 12.5,
+              color: Colors.white,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: _displayFont(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+                fontSize: 11.8,
+                letterSpacing: 0.05,
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  /// Localised twin of VehicleRecord.lastUpdateLabel — same epoch, same rules,
-  /// translated units.
-  ///
-  /// This used to parse `vehicle.createdAt`, the server's wall-clock string.
-  /// Dart reads a zone-less string as phone-local, so any zone mismatch
-  /// between the box and the phone showed a fix that had JUST arrived as
-  /// hours old — the "Updated 5 hr ago" on a moving car the owner reported.
-  /// The epoch has no zone to get wrong. It also had no negative guard, so a
-  /// device clock a little ahead printed "-330 min ago".
   String _formatUpdatedAtShort(VehicleRecord vehicle, AppStrings strings) {
     final ts = vehicle.tsEpochMs;
     final DateTime? parsed = ts > 0
@@ -831,7 +1540,20 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
     if (parsed == null) return strings.t('now');
 
     final day = parsed.day.toString().padLeft(2, '0');
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const months = <String>[
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
     final monthStr = months[parsed.month - 1];
     final hour12 = parsed.hour % 12 == 0 ? 12 : parsed.hour % 12;
     final hourStr = hour12.toString().padLeft(2, '0');
@@ -840,15 +1562,18 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
     final timeFormatted = '$day $monthStr, $hourStr:$minuteStr $ampm';
 
     final diff = DateTime.now().difference(parsed);
-    if (diff.isNegative || diff.inMinutes < 1) return '${strings.t('now')} ($timeFormatted)';
-    if (diff.inMinutes < 60) return '${diff.inMinutes} ${strings.t('min_ago')} ($timeFormatted)';
-    if (diff.inHours < 24) return '${diff.inHours} ${strings.t('hr_ago')} ($timeFormatted)';
-    return '${diff.inDays} ${strings.t('days_ago')} ($timeFormatted)';
+    if (diff.isNegative || diff.inMinutes < 1) {
+      return '${strings.t('now')}  ·  $timeFormatted';
+    }
+    if (diff.inMinutes < 60) {
+      return '${diff.inMinutes} ${strings.t('min_ago')}  ·  $timeFormatted';
+    }
+    if (diff.inHours < 24) {
+      return '${diff.inHours} ${strings.t('hr_ago')}  ·  $timeFormatted';
+    }
+    return '${diff.inDays} ${strings.t('days_ago')}  ·  $timeFormatted';
   }
 
-  // Maps the engine-derived English status label coming out of VehicleRecord
-  // back to a translated string for display. Filtering still uses the
-  // English keys so the lookup logic stays language-independent.
   String _localizedStatus(AppStrings strings, String label) {
     switch (label) {
       case 'Moving':
@@ -864,10 +1589,14 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
 
   Color getStatusColor(String status) {
     switch (status) {
-      case 'Moving': return Colors.green;
-      case 'Idle': return Colors.orange;
-      case 'Stopped': return Colors.red;
-      default: return Colors.grey;
+      case 'Moving':
+        return const Color(0xFF3AA640);
+      case 'Idle':
+        return const Color(0xFFE58A00);
+      case 'Stopped':
+        return const Color(0xFFDC2626);
+      default:
+        return const Color(0xFF64748B);
     }
   }
 
@@ -904,21 +1633,21 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
+                      children: <Widget>[
+                        Text(
                           'Vehicle Location',
-                          style: TextStyle(
+                          style: _displayFont(
                             fontSize: 18,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w700,
                             color: AppTheme.primaryBlue,
                           ),
                         ),
                         const SizedBox(height: 2),
                         Text(
                           vehicle.displayName,
-                          style: TextStyle(
+                          style: _bodyFont(
                             fontSize: 13,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w500,
                             color: Colors.grey.shade600,
                           ),
                         ),
@@ -932,9 +1661,9 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
                 latitude: vehicle.latitude,
                 longitude: vehicle.longitude,
                 initialAddress: vehicle.cachedAddress,
-                style: TextStyle(
+                style: _bodyFont(
                   color: Colors.grey.shade800,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w500,
                   fontSize: 15,
                   height: 1.5,
                 ),
@@ -943,10 +1672,10 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
               const SizedBox(height: 14),
               Text(
                 'Coordinates: ${vehicle.latitude.toStringAsFixed(6)}, ${vehicle.longitude.toStringAsFixed(6)}',
-                style: TextStyle(
+                style: _bodyFont(
                   color: Colors.grey.shade500,
                   fontSize: 12,
-                  fontWeight: FontWeight.w500,
+                  fontWeight: FontWeight.w400,
                 ),
               ),
             ],
@@ -958,6 +1687,11 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
 
   void _navigateToDetail(VehicleRecord vehicle) {
     context.read<SingleTrackCubit>().fetchVehicleTrack(vehicle.imei);
-    Navigator.push(context, MaterialPageRoute<void>(builder: (context) => const VehicleDetailScreen()));
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (context) => const VehicleDetailScreen(),
+      ),
+    );
   }
 }

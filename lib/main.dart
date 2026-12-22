@@ -109,7 +109,16 @@ Future<void> main() async {
       print('Crashlytics init skipped: $e\n$st');
     }
 
-    await CustomNotificationSoundService().initialize();
+    try {
+      await CustomNotificationSoundService()
+          .initialize()
+          .timeout(const Duration(seconds: 3));
+    } catch (e) {
+      // Never let a stalled OS permission dialog or outdated Google Play
+      // Services prevent runApp() from mounting on older phones.
+      // ignore: avoid_print
+      print('Notification init deferred/skipped at boot: $e');
+    }
     // Data-saver preference must be in memory before the first screen
     // constructs its poll timers, or the first session ignores the switch.
     await DataSaver.load();

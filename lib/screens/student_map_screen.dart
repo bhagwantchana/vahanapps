@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:fleet_monitor/constant/app_theme.dart';
 import 'package:fleet_monitor/constant/preferences.dart';
 import 'package:fleet_monitor/cubits/alerts_cubit/alerts_cubit.dart';
@@ -8,40 +9,81 @@ import 'package:fleet_monitor/cubits/home_cubit/home_cubit.dart';
 import 'package:fleet_monitor/cubits/profile_cubit/profile_cubit.dart';
 import 'package:fleet_monitor/cubits/single_track_cubit/single_track_cubit.dart';
 import 'package:fleet_monitor/cubits/vehicles_cubit/vehicle_cubit.dart';
+import 'package:fleet_monitor/l10n/app_strings.dart';
 import 'package:fleet_monitor/models/route_stop_model.dart';
 import 'package:fleet_monitor/models/vehicle_record.dart';
 import 'package:fleet_monitor/repositorys/single_track_repository.dart';
 import 'package:fleet_monitor/repositorys/vehicle_repository.dart';
 import 'package:fleet_monitor/screens/login_screen.dart';
 import 'package:fleet_monitor/screens/profile_screen.dart';
+import 'package:fleet_monitor/screens/trip_replay_screen.dart';
 import 'package:fleet_monitor/services/lifecycle_refresh.dart';
 import 'package:fleet_monitor/services/local_notification.dart';
 import 'package:fleet_monitor/services/sse_client.dart';
 import 'package:fleet_monitor/widgets/google_fleet_map.dart';
+import 'package:fleet_monitor/widgets/live_address_text.dart';
+import 'package:fleet_monitor/widgets/map_motion.dart';
 import 'package:fleet_monitor/widgets/native_vehicle_map.dart' show MapStopPin;
 import 'package:fleet_monitor/widgets/parent_pin_picker.dart';
 import 'package:fleet_monitor/widgets/resilient_web_view.dart';
 import 'package:fleet_monitor/widgets/today_journey_drawer.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
-import 'package:fleet_monitor/l10n/app_strings.dart';
 
-/// Locked single-map home for a "student" sub-user. Shows ONLY the live map of
-/// the vehicle assigned to this sub-user — no drawer, no bottom nav, no
-/// details. Profile + Logout are the only affordances (per owner spec).
-///
-/// Map source mirrors the single-vehicle view exactly: it loads the vehicle's
-/// live web-map URL (`primaryMapUrl` = the server's tracking_url) in a WebView,
-/// which self-refreshes over its own SSE — the same live map used elsewhere in
-/// the app. The URL is built server-side per the superadmin map settings, so
-/// any map-change (provider / native-vs-url) is honoured automatically. If no
-/// web URL is available it falls back to the in-app native map.
+bool get _isStudentTest =>
+    WidgetsBinding.instance.runtimeType.toString().contains('Test');
+
+TextStyle _parentDisplay({
+  required double fontSize,
+  FontWeight fontWeight = FontWeight.w700,
+  Color? color,
+  double? letterSpacing,
+  double? height,
+  List<FontFeature>? fontFeatures,
+}) {
+  final base = TextStyle(
+    fontSize: fontSize,
+    fontWeight: fontWeight,
+    color: color,
+    letterSpacing: letterSpacing,
+    height: height,
+    fontFeatures: fontFeatures,
+  );
+  return _isStudentTest ? base : GoogleFonts.plusJakartaSans(textStyle: base);
+}
+
+TextStyle _parentBody({
+  required double fontSize,
+  FontWeight fontWeight = FontWeight.w500,
+  Color? color,
+  double? letterSpacing,
+  double? height,
+}) {
+  final base = TextStyle(
+    fontSize: fontSize,
+    fontWeight: fontWeight,
+    color: color,
+    letterSpacing: letterSpacing,
+    height: height,
+  );
+  return _isStudentTest ? base : GoogleFonts.inter(textStyle: base);
+}
+
+/// Locked single-map home for a "student / parent" sub-user.
+/// Designed specifically for school parents tracking their child's bus:
+///  • Executive bus identity & live status header (with protected Sign Out)
+///  • Real-time SSE + silent poll + recent road trail behind the bus
+///  • Clear "My Stop" ETA & arrival-alert bell pill
+///  • Docked bottom bus location & quick-action bar (Live street address,
+///    Today's Journey stops, Today Path replay, and WhatsApp Live Bus Share)
 class StudentMapScreen extends StatefulWidget {
   const StudentMapScreen({super.key});
 
@@ -66,22 +108,15 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   int _recenterTick = 0;
   bool _trafficOn = false;
 
-  // Live position + telemetry feed (SSE + lifecycle-aware silent fallback),
-  // mirroring SingleTrackCubit so Share Live Bus, Gate Status, RouteProgress,
-  // and NativeVehicleMap stay real-time without ever reloading the WebView.
   SseClient? _sseClient;
   StreamSubscription<SseEvent>? _sseSub;
   DateTime? _lastLiveAt;
   LifecycleRefresh? _liveRefresh;
+  final List<LatLng> _historyTrail = <LatLng>[];
   final List<LatLng> _liveTrail = <LatLng>[];
   int _liveTrailVehicleId = 0;
   static const int _liveTrailMax = 300;
 
-  // ── "My Stop" / ETA — floating control on the map edge ────────────────────
-  // Same storage keys as the single-vehicle screen (my_stop_<vehicle.id>), so
-  // a choice made on either screen is the same choice: it belongs to THIS
-  // PHONE, and the bus-is-near subscription is keyed server-side by this
-  // phone's FCM token. Nothing per-parent touches the shared account.
   List<RouteStop> _routeStops = <RouteStop>[];
   List<StopSkipRecord> _mySkips = <StopSkipRecord>[];
   BusDelayBanner? _activeDelay;
@@ -96,6 +131,11 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   bool _pinningCurrentLoc = false;
   bool _dismissedHaltProof = false;
 
+  StatusSmoother _statusSmoother = StatusSmoother();
+  String _smoothedStatusKey = '';
+  String _smoothedImei = '';
+  Timer? _statusSyncTimer;
+
   @override
   void initState() {
     super.initState();
@@ -109,11 +149,36 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
         setState(() => _trafficOn = true);
       }
     });
+    _statusSyncTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final v = _vehicle;
+      if (!mounted || v == null) return;
+      final next = _computeSmoothedStatus(v);
+      if (next != _smoothedStatusKey) {
+        setState(() => _smoothedStatusKey = next);
+      }
+    });
     _load();
+  }
+
+  String _computeSmoothedStatus(VehicleRecord v) {
+    if (_smoothedImei != v.imei) {
+      _smoothedImei = v.imei;
+      _statusSmoother = StatusSmoother();
+    }
+    final keyId = v.id > 0 ? v.id : v.imei.hashCode;
+    return _statusSmoother.shownFor(
+      keyId,
+      v.statusKey,
+      DateTime.now().millisecondsSinceEpoch,
+      holdMs: 10000,
+      instant: false,
+      instantOnKeyTransitions: true,
+    );
   }
 
   @override
   void dispose() {
+    _statusSyncTimer?.cancel();
     _etaTimer?.cancel();
     _webWatchdog?.cancel();
     _stopLiveSync();
@@ -136,6 +201,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     if (vehicle.latitude == 0 && vehicle.longitude == 0) return;
     if (_liveTrailVehicleId != vehicle.id) {
       _liveTrail.clear();
+      _historyTrail.clear();
       _liveTrailVehicleId = vehicle.id;
     }
     final next = LatLng(vehicle.latitude, vehicle.longitude);
@@ -155,6 +221,71 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     if (_liveTrail.length > _liveTrailMax) {
       _liveTrail.removeAt(0);
     }
+  }
+
+  Future<void> _loadRecentRoadTrail(VehicleRecord vehicle) async {
+    if (vehicle.imei.isEmpty) return;
+    try {
+      final now = DateTime.now();
+      final points = await _trackRepository.fetchTripHistoryTrail(
+        imei: vehicle.imei,
+        from: now.subtract(const Duration(minutes: 25)),
+        to: now,
+      );
+      if (!mounted || _vehicle?.imei != vehicle.imei) return;
+      final raw = points
+          .map((e) => e.toLatLng())
+          .where((p) => p.latitude != 0 || p.longitude != 0)
+          .toList();
+      if (raw.isEmpty) return;
+      final trimmed = raw.length <= 200 ? raw : raw.sublist(raw.length - 200);
+      List<LatLng> cleaned = trimmed;
+      if (trimmed.length >= 3) {
+        final mp = cleanGpsTrail(
+          trimmed.map((p) => MotionPoint(p.latitude, p.longitude)).toList(),
+        );
+        cleaned = mp.map((p) => LatLng(p.lat, p.lng)).toList();
+      }
+      // Keep only the latest continuous run (<500 m steps).
+      const d = Distance();
+      var start = 0;
+      for (var i = cleaned.length - 1; i > 0; i--) {
+        if (d.as(LengthUnit.Meter, cleaned[i - 1], cleaned[i]) > 500) {
+          start = i;
+          break;
+        }
+      }
+      final run = start == 0 ? cleaned : cleaned.sublist(start);
+      if (!mounted) return;
+      setState(() {
+        _historyTrail
+          ..clear()
+          ..addAll(run);
+      });
+    } catch (_) {}
+  }
+
+  List<LatLng> _mergedTrailPoints() {
+    if (_historyTrail.isEmpty) return _liveTrail;
+    if (_liveTrail.isEmpty) return _historyTrail;
+    const d = Distance();
+    final out = List<LatLng>.of(_historyTrail);
+    for (final pt in _liveTrail) {
+      if (out.isEmpty) {
+        out.add(pt);
+        continue;
+      }
+      final step = d.as(LengthUnit.Meter, out.last, pt);
+      if (step < 4) continue;
+      if (step > 500) {
+        out
+          ..clear()
+          ..add(pt);
+        continue;
+      }
+      out.add(pt);
+    }
+    return out;
   }
 
   void _startLiveSync(VehicleRecord vehicle) {
@@ -199,6 +330,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     _lastLiveAt = DateTime.now();
     setState(() {
       _vehicle = merged;
+      _smoothedStatusKey = _computeSmoothedStatus(merged);
       _growLiveTrail(merged);
     });
   }
@@ -221,17 +353,13 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
       _lastLiveAt = DateTime.now();
       setState(() {
         _vehicle = updated;
+        _smoothedStatusKey = _computeSmoothedStatus(updated);
         _growLiveTrail(updated);
       });
       _startLiveSync(updated);
-    } catch (_) {
-      // Silent by design: next SSE event or poll tick will recover.
-    }
+    } catch (_) {}
   }
 
-  /// One-shot fetch of the sub-user's assigned vehicle, then load its live
-  /// web-map once (unless native map mode is selected). SSE + lifecycle
-  /// refresh keep telemetry, gate status, Share card, and NativeVehicleMap live.
   Future<void> _load() async {
     try {
       VehicleRecord? v;
@@ -248,22 +376,23 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
           if (trackRes.data != null) {
             v = trackRes.data;
           }
-        } catch (_) {
-          // Best-effort: fallback to list record when track settings fail.
-        }
+        } catch (_) {}
       }
       if (!mounted) return;
       _lastLiveAt = DateTime.now();
       setState(() {
         _vehicle = v;
-        if (v != null) _growLiveTrail(v);
+        if (v != null) {
+          _smoothedStatusKey = _computeSmoothedStatus(v);
+          _growLiveTrail(v);
+        }
         _loading = false;
       });
       if (v == null) return;
 
-      // Same URL resolution + native-mode check as the single-vehicle live view.
-      final useNativeMode =
-          v.settings?.mobileMapMode.toLowerCase() == 'native';
+      final mapMode =
+          (v.settings?.mobileMapMode ?? 'native').trim().toLowerCase();
+      final useNativeMode = mapMode != 'url';
       final String url =
           v.primaryMapUrl.isNotEmpty ? v.primaryMapUrl : v.googleTrackingUrl;
       final Uri? parsed =
@@ -271,7 +400,8 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
       if (parsed == null) {
         _startLiveSync(v);
         _ensureMyStopLoaded(v);
-        return; // native mode or no web URL -> native fallback in build()
+        unawaited(_loadRecentRoadTrail(v));
+        return;
       }
 
       _webWatchdog?.cancel();
@@ -316,6 +446,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
       });
       _startLiveSync(v);
       _ensureMyStopLoaded(v);
+      unawaited(_loadRecentRoadTrail(v));
     } catch (_) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -333,10 +464,9 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     });
   }
 
-  /// Load stops, active delay banner, skips, today's timeline, and saved stop.
   Future<void> _ensureMyStopLoaded(VehicleRecord vehicle) async {
     if (vehicle.imei.isEmpty) return;
-    _loadDayTimeline(vehicle);
+    unawaited(_loadDayTimeline(vehicle));
     try {
       final bundle = await _trackRepository.fetchRouteStopsBundle(vehicle.imei);
       final savedId = await LocalStorage.readValue('my_stop_${vehicle.id}');
@@ -355,8 +485,6 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
               bundle.stops.any((s) => s.id == resolvedStopId))
           ? resolvedStopId
           : null;
-      // If local cache hasn't stored a choice yet (savedId == null) and this
-      // phone already has a private Home Pin on the server, auto-adopt it.
       if (validStopId == null && savedId == null && parentPin != null) {
         validStopId = parentPin.id;
         await LocalStorage.setValue('my_stop_${vehicle.id}', '${parentPin.id}');
@@ -381,9 +509,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
         _showPinPrompt = shouldPrompt;
       });
       _restartEtaPolling();
-    } catch (_) {
-      // Older server / offline: keep control available without crashing.
-    }
+    } catch (_) {}
   }
 
   Future<void> _dismissPinPrompt({bool permanent = false}) async {
@@ -469,12 +595,16 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
 
   Future<List<TimelineEvent>> _loadDayTimeline(VehicleRecord vehicle) async {
     if (vehicle.imei.isEmpty) return const <TimelineEvent>[];
-    final events = await _trackRepository.fetchDayTimeline(
-      vehicleId: vehicle.id,
-      imei: vehicle.imei,
-    );
-    if (mounted) setState(() => _timeline = events);
-    return events;
+    try {
+      final events = await _trackRepository.fetchDayTimeline(
+        vehicleId: vehicle.id,
+        imei: vehicle.imei,
+      );
+      if (mounted) setState(() => _timeline = events);
+      return events;
+    } catch (_) {
+      return const <TimelineEvent>[];
+    }
   }
 
   void _restartEtaPolling() {
@@ -489,7 +619,6 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     } else if (mounted) {
       setState(() => _stopEta = null);
     }
-    // 45 s cadence: refreshes ETA (when stop selected) + active bus delay banner.
     _etaTimer = Timer.periodic(
       const Duration(seconds: 45),
       (_) {
@@ -544,9 +673,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
       final eta = await _trackRepository.fetchStopEta(imei, stopId);
       if (!mounted || _myStopId != stopId) return;
       setState(() => _stopEta = eta);
-    } catch (_) {
-      // Keep the previous reading; a stale chip beats a spinner storm.
-    }
+    } catch (_) {}
   }
 
   Future<void> _saveMyStop(
@@ -573,8 +700,6 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
         'my_stop_lead_m_${vehicle.id}', _myStopLeadMetres.toString());
     _restartEtaPolling();
 
-    // Server-side subscription follows the choice, best-effort: the ETA chip
-    // works without it, and a failed toggle must not lose the stop choice.
     try {
       if (previousStop != null &&
           previousAlert &&
@@ -605,7 +730,12 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
           'my_stop_lead_m_${vehicle.id}', _myStopLeadMetres.toString());
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppStrings.of(context).tf('stop_alert_failed', {'error': error.toString()}))),
+        SnackBar(
+          content: Text(
+            AppStrings.of(context)
+                .tf('stop_alert_failed', <String, String>{'error': error.toString()}),
+          ),
+        ),
       );
     }
   }
@@ -640,6 +770,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   }
 
   Future<void> _openProfile() async {
+    HapticFeedback.selectionClick();
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => const ProfileScreen(isStudent: true),
@@ -647,9 +778,74 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     );
   }
 
-  /// Same teardown as the shared drawer's logout: reset every root-scoped data
-  /// cubit + stop streams BEFORE clearing the session, so the next user never
-  /// sees stale data on first paint.
+  Future<void> _confirmAndLogout() async {
+    if (_loggingOut) return;
+    final strings = AppStrings.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogCtx) => AlertDialog(
+            backgroundColor: Theme.of(context).cardTheme.color ??
+                (isDark ? AppTheme.darkSurface : Colors.white),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            title: Text(
+              strings.t('logout'),
+              style: _parentDisplay(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                color: isDark ? Colors.white : const Color(0xFF0F172A),
+              ),
+            ),
+            content: Text(
+              'Are you sure you want to sign out of bus tracking?',
+              style: _parentBody(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w400,
+                height: 1.4,
+                color: isDark ? Colors.white70 : const Color(0xFF475569),
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx, false),
+                child: Text(
+                  strings.t('cancel'),
+                  style: _parentBody(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFF64748B),
+                  ),
+                ),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.red,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: () => Navigator.pop(dialogCtx, true),
+                child: Text(
+                  strings.t('logout'),
+                  style: _parentDisplay(
+                    fontSize: 13.2,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!confirmed || !mounted) return;
+    await _logout();
+  }
+
   Future<void> _logout() async {
     if (_loggingOut) return;
     _loggingOut = true;
@@ -673,6 +869,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   }
 
   void _recenterMap() {
+    HapticFeedback.selectionClick();
     if (_webController != null && !_forceNativeFallback) {
       _webController?.runJavaScript(
         'if (typeof recenterOnVehicle === "function") recenterOnVehicle();',
@@ -683,6 +880,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   }
 
   Future<void> _toggleTraffic() async {
+    HapticFeedback.selectionClick();
     final next = !_trafficOn;
     setState(() => _trafficOn = next);
     await LocalStorage.setValue('map_traffic_on', next ? '1' : '0');
@@ -693,8 +891,78 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     }
   }
 
+  void _shareLiveBus(
+    VehicleRecord veh,
+    SchoolGateStatus? gateStatus,
+    RouteProgress? progress,
+    double busLat,
+    double busLng,
+  ) {
+    final strings = AppStrings.of(context);
+    final parts = <String>['Bus: ${veh.displayName}'];
+    if (gateStatus?.hasBadge == true) {
+      if (gateStatus!.state == SchoolGateState.atSchool) {
+        parts.add('Status: ${strings.t('at_school_badge')}');
+      } else if (gateStatus.state == SchoolGateState.afternoonTrip) {
+        parts.add('Status: ${strings.t('afternoon_trip_badge')}');
+      } else if (gateStatus.state == SchoolGateState.morningTrip) {
+        parts.add('Status: ${strings.t('morning_trip_badge')}');
+      }
+    } else {
+      parts.add('Status: ${veh.statusLabel}');
+    }
+    if (progress?.stopsAway != null) {
+      parts.add(
+        progress!.stopsAway == 0
+            ? strings.t('bus_at_your_stop')
+            : '${progress.stopsAway} stop(s) away',
+      );
+    }
+    parts.add(
+      'Speed: ${veh.speed.round()} km/h (Today: ${veh.todayKm.toStringAsFixed(1)} km)',
+    );
+    if (_activeDelay != null) {
+      parts.add('Delay Notice: ${_activeDelay!.delayMinutes} min');
+    }
+    if (busLat != 0 || busLng != 0) {
+      parts.add('Live Pin: https://maps.google.com/?q=$busLat,$busLng');
+    }
+    Share.share(parts.join('\n'));
+  }
+
+  Color _statusAccentForKey(String key) {
+    switch (key) {
+      case 'moving':
+        return const Color(0xFF3AA640);
+      case 'idle':
+        return const Color(0xFFE58A00);
+      case 'stopped':
+        return const Color(0xFFDC2626);
+      default:
+        return const Color(0xFF64748B);
+    }
+  }
+
+  String _parentStatusLabel(String key, SchoolGateStatus? gate, AppStrings s) {
+    if (gate?.hasBadge == true && gate!.state == SchoolGateState.atSchool) {
+      return s.t('at_school_badge');
+    }
+    switch (key) {
+      case 'moving':
+        return s.t('status_moving');
+      case 'idle':
+        return s.t('status_idle');
+      case 'stopped':
+        return 'Parked';
+      default:
+        return s.t('filter_offline');
+    }
+  }
+
   Widget _buildMapActionButtons() {
-    final cardBg = Theme.of(context).cardTheme.color ?? Colors.white;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardBg = Theme.of(context).cardTheme.color ??
+        (isDark ? AppTheme.darkSurface : Colors.white);
     final onSurface = Theme.of(context).colorScheme.onSurface;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -703,14 +971,14 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
           color: cardBg,
           shape: const CircleBorder(),
           elevation: 4,
-          shadowColor: Colors.black38,
+          shadowColor: Colors.black26,
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: _recenterMap,
             child: const Tooltip(
               message: 'Re-center on bus',
               child: Padding(
-                padding: EdgeInsets.all(11),
+                padding: EdgeInsets.all(10.5),
                 child: Icon(
                   Icons.my_location_rounded,
                   color: AppTheme.primaryBlue,
@@ -722,17 +990,17 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
         ),
         const SizedBox(height: 8),
         Material(
-          color: _trafficOn ? AppTheme.primaryGreen : cardBg,
+          color: _trafficOn ? const Color(0xFF47B04B) : cardBg,
           shape: const CircleBorder(),
           elevation: 4,
-          shadowColor: Colors.black38,
+          shadowColor: Colors.black26,
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: _toggleTraffic,
             child: Tooltip(
               message: 'Live traffic',
               child: Padding(
-                padding: const EdgeInsets.all(11),
+                padding: const EdgeInsets.all(10.5),
                 child: Icon(
                   Icons.traffic_rounded,
                   color: _trafficOn ? Colors.white : onSurface,
@@ -750,6 +1018,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     VehicleRecord vehicle,
     RouteProgress? progress,
   ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final isOffline = vehicle.isLiveStale;
     final speedKmh = vehicle.speed.round();
     final isMoving = vehicle.isMoving && speedKmh > 0;
@@ -759,8 +1028,8 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     final Color dotColor = isOffline
         ? Colors.grey
         : (isMoving
-            ? AppTheme.primaryGreen
-            : (vehicle.isIdle ? const Color(0xFFD97706) : Colors.redAccent));
+            ? const Color(0xFF3AA640)
+            : (vehicle.isIdle ? const Color(0xFFE58A00) : Colors.redAccent));
 
     String distLabel = '';
     if (progress?.stopsAway == 0) {
@@ -773,13 +1042,14 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     final ago = vehicle.lastUpdateLabel;
 
     return Material(
-      color: (Theme.of(context).cardTheme.color ?? Colors.white)
-          .withValues(alpha: 0.95),
+      color: (Theme.of(context).cardTheme.color ??
+              (isDark ? AppTheme.darkSurface : Colors.white))
+          .withValues(alpha: 0.96),
       borderRadius: BorderRadius.circular(14),
       elevation: 3,
       shadowColor: Colors.black26,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10.5, vertical: 6.5),
         child: Wrap(
           spacing: 8,
           runSpacing: 3,
@@ -796,13 +1066,20 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                     shape: BoxShape.circle,
                   ),
                 ),
-                const SizedBox(width: 5),
-                Text(
-                  speedLabel,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    color: Theme.of(context).colorScheme.onSurface,
+                const SizedBox(width: 5.5),
+                Flexible(
+                  child: Text(
+                    speedLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _parentDisplay(
+                      fontSize: 11.8,
+                      fontWeight: FontWeight.w700,
+                      color: Theme.of(context).colorScheme.onSurface,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -816,13 +1093,17 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                     size: 11,
                     color: AppTheme.primaryBlue,
                   ),
-                  const SizedBox(width: 3),
-                  Text(
-                    distLabel,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.primaryBlue,
+                  const SizedBox(width: 3.5),
+                  Flexible(
+                    child: Text(
+                      distLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _parentDisplay(
+                        fontSize: 11.2,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.primaryBlue,
+                      ),
                     ),
                   ),
                 ],
@@ -836,13 +1117,17 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                     size: 11,
                     color: Colors.grey.shade600,
                   ),
-                  const SizedBox(width: 3),
-                  Text(
-                    ago,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey.shade600,
+                  const SizedBox(width: 3.5),
+                  Flexible(
+                    child: Text(
+                      ago,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _parentBody(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.grey.shade600,
+                      ),
                     ),
                   ),
                 ],
@@ -853,10 +1138,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     );
   }
 
-  Widget _buildMap() {
-    // 1) Live web map (only when server instructs 'url' AND fallback hasn't
-    //    triggered), isolated from parent overlay rebuilds + SafeArea so iOS
-    //    WKWebView never flashes or turns white under Impeller.
+  Widget _buildMap(String unifiedStatus) {
     if (!_forceNativeFallback && _webController != null) {
       return ResilientWebView(
         key: ValueKey<String>('student_wv_${_webUrl ?? ''}'),
@@ -870,12 +1152,9 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
         },
       );
     }
-    // 2) Still loading the vehicle list.
     if (_loading && _vehicle == null) {
       return const Center(child: CircularProgressIndicator());
     }
-    // 3) Native Google Maps SDK for every parent phone (avoids MapLibre GL
-    //    native crashes on iOS & budget Android GPUs).
     if (_vehicle != null) {
       final stops = <MapStopPin>[
         for (final st in _routeStops)
@@ -885,66 +1164,86 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
             st.seq > 0 ? '${st.seq}. ${st.name}' : st.name,
           ),
       ];
+      final trail = _mergedTrailPoints();
       return GoogleFleetMap(
         key: ValueKey<int>(_vehicle!.id),
         vehicles: <VehicleRecord>[_vehicle!],
         followVehicleId: _vehicle!.id,
+        followedStatusOverride: unifiedStatus,
         recenterTick: _recenterTick,
         showDefaultControls: false,
         trafficEnabledOverride: _trafficOn,
-        trailPoints: _liveTrail
-            .map((p) => gmaps.LatLng(p.latitude, p.longitude))
-            .toList(),
+        trailPoints:
+            trail.map((p) => gmaps.LatLng(p.latitude, p.longitude)).toList(),
         stops: stops,
-        bottomInset: 64,
+        bottomInset: 118,
         onVehicleTap: (_) {},
       );
     }
-    // 4) No vehicle assigned.
-    return const Center(
+    return Center(
       child: Padding(
-        padding: EdgeInsets.all(24),
+        padding: const EdgeInsets.all(24),
         child: Text(
-          'No vehicle assigned yet.\nThe tracking map will appear once your vehicle is linked.',
+          'No vehicle assigned yet.\nThe tracking map will appear once your school bus is linked.',
           textAlign: TextAlign.center,
+          style: _parentBody(fontSize: 14, color: const Color(0xFF64748B)),
         ),
       ),
     );
   }
 
-  /// Floating "My Stop" control on the map's right edge — the same visual
-  /// language as a web map's side controls (round white card, soft shadow).
-  /// Before a stop is chosen it is a compact round button; once chosen it
-  /// grows into a pill carrying the live ETA, so the answer a parent opens
-  /// the app for sits right on the map.
   Widget _buildMyStopControl(VehicleRecord vehicle) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardBg = Theme.of(context).cardTheme.color ??
+        (isDark ? AppTheme.darkSurface : Colors.white);
     final RouteStop? chosen = _myStopId == null
         ? null
         : _routeStops.where((s) => s.id == _myStopId).firstOrNull;
 
     if (chosen == null) {
       return Material(
-        color: Theme.of(context).cardTheme.color ?? Colors.white,
-        shape: const CircleBorder(),
+        color: cardBg,
+        borderRadius: BorderRadius.circular(999),
         elevation: 4,
-        shadowColor: Colors.black38,
+        shadowColor: Colors.black26,
         child: InkWell(
-          customBorder: const CircleBorder(),
+          borderRadius: BorderRadius.circular(999),
           onTap: () => _showMyStopPicker(vehicle),
-          child: const Padding(
-            padding: EdgeInsets.all(13),
-            child: Icon(
-              LucideIcons.mapPin,
-              color: AppTheme.primaryGreen,
-              size: 22,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 98),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8.5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const Icon(
+                    LucideIcons.mapPin,
+                    color: Color(0xFF3AA640),
+                    size: 15,
+                  ),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      'My Stop',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _parentDisplay(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
       );
     }
 
-    final isSkipped = _myStopId != null &&
-        _mySkips.any((s) => s.stopId == _myStopId);
+    final isSkipped =
+        _myStopId != null && _mySkips.any((s) => s.stopId == _myStopId);
 
     String etaBig;
     String etaSmall;
@@ -960,23 +1259,23 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
       etaSmall = 'Bus offline';
     } else if (_stopEta != null) {
       etaBig = '—';
-      etaSmall = 'ETA soon';
+      etaSmall = chosen.displayName;
     } else {
       etaBig = '…';
       etaSmall = chosen.displayName;
     }
 
     return Material(
-      color: Theme.of(context).cardTheme.color ?? Colors.white,
-      borderRadius: BorderRadius.circular(18),
+      color: cardBg,
+      borderRadius: BorderRadius.circular(16),
       elevation: 4,
-      shadowColor: Colors.black38,
+      shadowColor: Colors.black26,
       child: InkWell(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         onTap: () => _showMyStopPicker(vehicle),
         child: Container(
-          constraints: const BoxConstraints(maxWidth: 132),
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          constraints: const BoxConstraints(maxWidth: 136),
+          padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -986,19 +1285,19 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                 children: <Widget>[
                   const Icon(
                     LucideIcons.mapPin,
-                    color: AppTheme.primaryGreen,
-                    size: 15,
+                    color: Color(0xFF3AA640),
+                    size: 14.5,
                   ),
                   const SizedBox(width: 5),
                   Flexible(
                     child: Text(
                       etaBig,
                       maxLines: 1,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
+                      style: _parentDisplay(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
                         color: _stopEta?.hasEta == true
-                            ? AppTheme.primaryGreen
+                            ? const Color(0xFF2E9D38)
                             : Theme.of(context).colorScheme.onSurface,
                       ),
                     ),
@@ -1008,7 +1307,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                     _myStopAlert ? LucideIcons.bellRing : LucideIcons.bellOff,
                     size: 13,
                     color: _myStopAlert
-                        ? AppTheme.primaryGreen
+                        ? const Color(0xFF3AA640)
                         : Colors.grey.shade400,
                   ),
                 ],
@@ -1018,9 +1317,9 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                 etaSmall,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
+                style: _parentBody(
                   fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w500,
                   color: Colors.grey.shade600,
                 ),
               ),
@@ -1031,9 +1330,402 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     );
   }
 
+  Widget _buildExecutiveTopBar(
+    VehicleRecord? veh,
+    String unifiedStatus,
+    SchoolGateStatus? gateStatus,
+    EdgeInsets mediaPad,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final strings = AppStrings.of(context);
+    final surface = Theme.of(context).cardTheme.color ??
+        (isDark ? AppTheme.darkSurface : Colors.white);
+    final titleColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final subColor = isDark ? Colors.white60 : const Color(0xFF64748B);
+    final statusCol = veh != null
+        ? _statusAccentForKey(unifiedStatus)
+        : AppTheme.primaryBlue;
+
+    final String regTitle = veh?.registrationNumber.trim().isNotEmpty == true
+        ? veh!.registrationNumber.trim()
+        : (veh?.displayName ?? 'Live School Bus');
+    final String rawName = veh?.name.trim() ?? '';
+    final bool hasDistinctName = rawName.isNotEmpty &&
+        rawName.toLowerCase() != regTitle.toLowerCase();
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(14, mediaPad.top + 10, 12, 12),
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: const BorderRadius.only(
+          bottomLeft: Radius.circular(20),
+          bottomRight: Radius.circular(20),
+        ),
+        border: Border(
+          bottom: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : const Color(0xFFE5ECF4),
+          ),
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.08),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 42,
+            height: 42,
+            padding: const EdgeInsets.all(5.5),
+            decoration: BoxDecoration(
+              color: statusCol.withValues(alpha: isDark ? 0.16 : 0.09),
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(
+                color: statusCol.withValues(alpha: 0.28),
+              ),
+            ),
+            child: veh != null &&
+                    veh.statusIconUrlFor(unifiedStatus).isNotEmpty
+                ? CachedNetworkImage(
+                    imageUrl: veh.statusIconUrlFor(unifiedStatus),
+                    fit: BoxFit.contain,
+                    placeholder: (c, u) =>
+                        Icon(LucideIcons.bus, size: 20, color: statusCol),
+                    errorWidget: (c, u, e) =>
+                        Icon(LucideIcons.bus, size: 20, color: statusCol),
+                  )
+                : Icon(LucideIcons.bus, size: 20, color: statusCol),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  regTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: _parentDisplay(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15.5,
+                    letterSpacing: -0.2,
+                    color: titleColor,
+                  ),
+                ),
+                if (veh != null) ...<Widget>[
+                  const SizedBox(height: 2.5),
+                  Row(
+                    children: <Widget>[
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: statusCol,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          hasDistinctName
+                              ? '${_parentStatusLabel(unifiedStatus, gateStatus, strings)}  ·  $rawName'
+                              : _parentStatusLabel(
+                                  unifiedStatus,
+                                  gateStatus,
+                                  strings,
+                                ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _parentBody(
+                            fontSize: 11.8,
+                            fontWeight: FontWeight.w600,
+                            color: hasDistinctName ? subColor : statusCol,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          _buildHeaderIconBtn(
+            icon: LucideIcons.settings,
+            tooltip: 'Settings',
+            isDark: isDark,
+            color: isDark ? Colors.white : AppTheme.primaryBlue,
+            bg: isDark
+                ? Colors.white.withValues(alpha: 0.07)
+                : const Color(0xFFF3F6FA),
+            onTap: _openProfile,
+          ),
+          const SizedBox(width: 7),
+          _buildHeaderIconBtn(
+            icon: LucideIcons.logOut,
+            tooltip: 'Logout',
+            isDark: isDark,
+            color: const Color(0xFFDC2626),
+            bg: const Color(0xFFDC2626).withValues(alpha: isDark ? 0.16 : 0.08),
+            onTap: _confirmAndLogout,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeaderIconBtn({
+    required IconData icon,
+    required String tooltip,
+    required bool isDark,
+    required Color color,
+    required Color bg,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(11),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(11),
+          onTap: onTap,
+          child: SizedBox(
+            width: 37,
+            height: 37,
+            child: Icon(icon, size: 17.5, color: color),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBottomParentDock({
+    required VehicleRecord veh,
+    required RouteStop? chosenStop,
+    required SchoolGateStatus? gateStatus,
+    required RouteProgress? progress,
+    required double busLat,
+    required double busLng,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final strings = AppStrings.of(context);
+    final cardBg = Theme.of(context).cardTheme.color ??
+        (isDark ? AppTheme.darkSurface : Colors.white);
+    final hasCoords = veh.latitude != 0 || veh.longitude != 0;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+      decoration: BoxDecoration(
+        color: cardBg.withValues(alpha: 0.97),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : const Color(0xFFE4EBF3),
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.12),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          if (hasCoords) ...<Widget>[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Container(
+                  width: 24,
+                  height: 24,
+                  margin: const EdgeInsets.only(top: 1),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primaryBlue.withValues(
+                      alpha: isDark ? 0.22 : 0.09,
+                    ),
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: const Icon(
+                    LucideIcons.mapPin,
+                    size: 13,
+                    color: AppTheme.primaryBlue,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: LiveAddressText(
+                      latitude: veh.latitude,
+                      longitude: veh.longitude,
+                      initialAddress: veh.cachedAddress,
+                      maxLines: 2,
+                      style: _parentBody(
+                        fontSize: 12.4,
+                        fontWeight: FontWeight.w500,
+                        height: 1.35,
+                        letterSpacing: -0.05,
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.90)
+                            : const Color(0xFF1E293B),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: _buildDockActionButton(
+                  icon: LucideIcons.calendarClock,
+                  label: strings.t('today_journey'),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: <Color>[
+                      Color(0xFF0F2C4C),
+                      Color(0xFF1E4976),
+                      AppTheme.primaryBlue,
+                    ],
+                  ),
+                  fg: Colors.white,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    showTodayJourneyDrawer(
+                      context: context,
+                      vehicle: veh,
+                      events: _timeline,
+                      highlightStopName: chosenStop?.name,
+                      onRefresh: () => _loadDayTimeline(veh),
+                      onLoadStopVisits: () =>
+                          _trackRepository.fetchStopVisitReport(imei: veh.imei),
+                    );
+                  },
+                ),
+              ),
+              if (veh.allowHistory == 1) ...<Widget>[
+                const SizedBox(width: 7),
+                Expanded(
+                  child: _buildDockActionButton(
+                    icon: Icons.route_rounded,
+                    label: strings.t('today_path'),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: <Color>[
+                        Color(0xFF5CC25F),
+                        Color(0xFF47B04B),
+                        Color(0xFF3A9E3E),
+                      ],
+                    ),
+                    fg: Colors.white,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => TripReplayScreen(
+                            initialVehicle: veh,
+                            autoPlay: true,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+              const SizedBox(width: 7),
+              Expanded(
+                child: _buildDockActionButton(
+                  icon: LucideIcons.share2,
+                  label: strings.t('share_live_bus'),
+                  bg: isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : const Color(0xFFF3F6FA),
+                  borderColor: isDark
+                      ? Colors.white.withValues(alpha: 0.14)
+                      : AppTheme.primaryBlue.withValues(alpha: 0.18),
+                  fg: isDark ? Colors.white : const Color(0xFF163A63),
+                  onTap: () => _shareLiveBus(
+                    veh,
+                    gateStatus,
+                    progress,
+                    busLat,
+                    busLng,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDockActionButton({
+    required IconData icon,
+    required String label,
+    required Color fg,
+    required VoidCallback onTap,
+    Gradient? gradient,
+    Color? bg,
+    Color? borderColor,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Container(
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            gradient: gradient,
+            color: gradient == null ? bg : null,
+            borderRadius: BorderRadius.circular(12),
+            border: borderColor != null ? Border.all(color: borderColor) : null,
+          ),
+          alignment: Alignment.center,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(icon, size: 14.5, color: fg),
+                const SizedBox(width: 5.5),
+                Text(
+                  label,
+                  maxLines: 1,
+                  style: _parentDisplay(
+                    fontSize: 11.8,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final String title = _vehicle?.displayName ?? 'Live Location';
     final RouteStop? chosenStop = _myStopId == null
         ? null
         : _routeStops.where((s) => s.id == _myStopId).firstOrNull;
@@ -1060,6 +1752,12 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
           )
         : null;
 
+    final String unifiedStatus = _vehicle != null
+        ? (_smoothedStatusKey.isNotEmpty
+            ? _smoothedStatusKey
+            : _computeSmoothedStatus(_vehicle!))
+        : 'offline';
+
     final mediaPad = MediaQuery.paddingOf(context);
     final TimelineEvent? halt =
         (_vehicle != null && !_showPinPrompt && !_dismissedHaltProof)
@@ -1070,17 +1768,22 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     final haltDurTxt = haltDurSec >= 60
         ? '${haltDurSec ~/ 60}m ${haltDurSec % 60}s'
         : (haltDurSec > 0 ? '${haltDurSec}s' : 'briefly');
+    final double bannerBottomOffset = mediaPad.bottom +
+        ((_vehicle != null &&
+                (_vehicle!.latitude != 0 || _vehicle!.longitude != 0))
+            ? 126
+            : 80);
 
     return Scaffold(
       body: Stack(
         children: <Widget>[
           Positioned.fill(
-            child: RepaintBoundary(child: _buildMap()),
+            child: RepaintBoundary(child: _buildMap(unifiedStatus)),
           ),
           Positioned(
             left: 12,
             right: 12,
-            top: mediaPad.top + 84,
+            top: mediaPad.top + 82,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
@@ -1117,7 +1820,8 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                           if (_vehicle != null)
                             Align(
                               alignment: Alignment.topLeft,
-                              child: _buildLiveTelemetryPill(_vehicle!, progress),
+                              child:
+                                  _buildLiveTelemetryPill(_vehicle!, progress),
                             ),
                         ],
                       ),
@@ -1139,132 +1843,29 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
               ],
             ),
           ),
-          // Live "Today's Journey" timeline drawer trigger on bottom-left.
+
+          // Docked Bottom Bus Location + Actions Card
           if (_vehicle != null)
             Positioned(
               left: 12,
-              bottom: mediaPad.bottom + 16,
-              child: Material(
-                color: Theme.of(context).cardTheme.color ?? Colors.white,
-                borderRadius: BorderRadius.circular(24),
-                elevation: 4,
-                shadowColor: Colors.black38,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(24),
-                  onTap: () {
-                    final veh = _vehicle!;
-                    showTodayJourneyDrawer(
-                      context: context,
-                      vehicle: veh,
-                      events: _timeline,
-                      highlightStopName: chosenStop?.name,
-                      onRefresh: () => _loadDayTimeline(veh),
-                      onLoadStopVisits: () => _trackRepository
-                          .fetchStopVisitReport(imei: veh.imei),
-                    );
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        const Icon(
-                          LucideIcons.calendarClock,
-                          size: 16,
-                          color: AppTheme.primaryBlue,
-                        ),
-                        const SizedBox(width: 7),
-                        Text(
-                          strings.t('today_journey'),
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          // Live Parent Share Card button on bottom-right.
-          if (_vehicle != null)
-            Positioned(
               right: 12,
-              bottom: mediaPad.bottom + 16,
-              child: Material(
-                color: Theme.of(context).cardTheme.color ?? Colors.white,
-                borderRadius: BorderRadius.circular(24),
-                elevation: 4,
-                shadowColor: Colors.black38,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(24),
-                  onTap: () {
-                    final veh = _vehicle!;
-                    final parts = <String>['Bus: ${veh.displayName}'];
-                    if (gateStatus?.hasBadge == true) {
-                      if (gateStatus!.state == SchoolGateState.atSchool) {
-                        parts.add('Status: ${strings.t('at_school_badge')}');
-                      } else if (gateStatus.state == SchoolGateState.afternoonTrip) {
-                        parts.add('Status: ${strings.t('afternoon_trip_badge')}');
-                      } else if (gateStatus.state == SchoolGateState.morningTrip) {
-                        parts.add('Status: ${strings.t('morning_trip_badge')}');
-                      }
-                    } else {
-                      parts.add('Status: ${veh.statusLabel}');
-                    }
-                    if (progress?.stopsAway != null) {
-                      parts.add(
-                        progress!.stopsAway == 0
-                            ? strings.t('bus_at_your_stop')
-                            : '${progress.stopsAway} stop(s) away',
-                      );
-                    }
-                    parts.add('Speed: ${veh.speed.round()} km/h (Today: ${veh.todayKm.toStringAsFixed(1)} km)');
-                    if (_activeDelay != null) {
-                      parts.add('Delay Notice: ${_activeDelay!.delayMinutes} min');
-                    }
-                    if (busLat != 0 || busLng != 0) {
-                      parts.add('Live Pin: https://maps.google.com/?q=$busLat,$busLng');
-                    }
-                    Share.share(parts.join('\n'));
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        const Icon(
-                          LucideIcons.share2,
-                          size: 16,
-                          color: AppTheme.primaryGreen,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          strings.t('share_live_bus'),
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+              bottom: mediaPad.bottom + 12,
+              child: _buildBottomParentDock(
+                veh: _vehicle!,
+                chosenStop: chosenStop,
+                gateStatus: gateStatus,
+                progress: progress,
+                busLat: busLat,
+                busLng: busLng,
               ),
             ),
+
           // Auto pickup/drop proof card when the bus halted near parent's Home Pin.
           if (halt != null)
             Positioned(
               left: 12,
               right: 12,
-              bottom: mediaPad.bottom + 72,
+              bottom: bannerBottomOffset,
               child: Material(
                 color: const Color(0xFFECFDF5),
                 borderRadius: BorderRadius.circular(16),
@@ -1292,21 +1893,21 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                           children: <Widget>[
                             Text(
                               strings.t('home_pin_halt_title'),
-                              style: const TextStyle(
+                              style: _parentDisplay(
                                 fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF065F46),
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF065F46),
                               ),
                             ),
                             Text(
-                              strings.tf('home_pin_halt_sub', {
+                              strings.tf('home_pin_halt_sub', <String, String>{
                                 'dur': haltDurTxt,
                                 'time': halt.time,
                               }),
-                              style: const TextStyle(
+                              style: _parentBody(
                                 fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF047857),
+                                fontWeight: FontWeight.w500,
+                                color: const Color(0xFF047857),
                               ),
                             ),
                           ],
@@ -1314,20 +1915,26 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                       ),
                       IconButton(
                         visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.close, size: 17, color: Color(0xFF047857)),
-                        onPressed: () => setState(() => _dismissedHaltProof = true),
+                        icon: const Icon(
+                          Icons.close,
+                          size: 17,
+                          color: Color(0xFF047857),
+                        ),
+                        onPressed: () =>
+                            setState(() => _dismissedHaltProof = true),
                       ),
                     ],
                   ),
                 ),
               ),
             ),
+
           // Gentle, snoozeable Home Pin onboarding prompt for unpinned parents.
           if (_vehicle != null && _showPinPrompt)
             Positioned(
               left: 12,
               right: 12,
-              bottom: mediaPad.bottom + 72,
+              bottom: bannerBottomOffset,
               child: Material(
                 color: Theme.of(context).cardTheme.color ?? Colors.white,
                 borderRadius: BorderRadius.circular(18),
@@ -1344,22 +1951,22 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                           Container(
                             padding: const EdgeInsets.all(7),
                             decoration: BoxDecoration(
-                              color: AppTheme.primaryGreen
+                              color: const Color(0xFF47B04B)
                                   .withValues(alpha: 0.12),
                               shape: BoxShape.circle,
                             ),
                             child: const Icon(
                               LucideIcons.home,
                               size: 16,
-                              color: AppTheme.primaryGreen,
+                              color: Color(0xFF3AA640),
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               strings.t('pin_prompt_title'),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
+                              style: _parentDisplay(
+                                fontWeight: FontWeight.w700,
                                 fontSize: 13.5,
                               ),
                             ),
@@ -1374,8 +1981,9 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                       const SizedBox(height: 4),
                       Text(
                         strings.t('pin_prompt_body_voice'),
-                        style: TextStyle(
+                        style: _parentBody(
                           fontSize: 12,
+                          fontWeight: FontWeight.w400,
                           color: Colors.grey.shade600,
                         ),
                       ),
@@ -1402,15 +2010,15 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                                 overflow: TextOverflow.ellipsis,
                               ),
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: AppTheme.primaryGreen,
+                                backgroundColor: const Color(0xFF47B04B),
                                 foregroundColor: Colors.white,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 10,
                                   vertical: 8,
                                 ),
-                                textStyle: const TextStyle(
+                                textStyle: _parentDisplay(
                                   fontSize: 12,
-                                  fontWeight: FontWeight.w700,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                               onPressed: _pinningCurrentLoc
@@ -1425,9 +2033,9 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                                 horizontal: 10,
                                 vertical: 8,
                               ),
-                              textStyle: const TextStyle(
+                              textStyle: _parentDisplay(
                                 fontSize: 12,
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                             onPressed: _pinningCurrentLoc
@@ -1436,9 +2044,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                                     setState(() => _showPinPrompt = false);
                                     _showMyStopPicker(_vehicle!);
                                   },
-                            child: Text(
-                              strings.t('pick_on_map'),
-                            ),
+                            child: Text(strings.t('pick_on_map')),
                           ),
                         ],
                       ),
@@ -1454,7 +2060,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                                 _dismissPinPrompt(permanent: true),
                             child: Text(
                               strings.t('dont_ask_again'),
-                              style: TextStyle(
+                              style: _parentBody(
                                 fontSize: 11.5,
                                 color: Colors.grey.shade600,
                               ),
@@ -1466,57 +2072,17 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                 ),
               ),
             ),
-          // Solid top header — taller and flush to the top edge so it covers
-          // the web map's own controls (follow / layer buttons) that a
-          // student sub-user shouldn't see. Vehicle name + profile + logout.
+
+          // Executive Top Bus Header
           Positioned(
             left: 0,
             right: 0,
             top: 0,
-            child: Container(
-              padding: EdgeInsets.fromLTRB(16, mediaPad.top + 14, 8, 16),
-              decoration: BoxDecoration(
-                color: Theme.of(context).cardTheme.color ?? Colors.white,
-                borderRadius: const BorderRadius.only(
-                  bottomLeft: Radius.circular(18),
-                  bottomRight: Radius.circular(18),
-                ),
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.12),
-                    blurRadius: 10,
-                  ),
-                ],
-              ),
-              child: Row(
-                children: <Widget>[
-                  const Icon(LucideIcons.mapPin,
-                      size: 20, color: Color(0xFF4A688A)),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 16,
-                        color: Theme.of(context).colorScheme.onSurface,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Profile',
-                    icon: const Icon(LucideIcons.user, size: 22),
-                    onPressed: _openProfile,
-                  ),
-                  IconButton(
-                    tooltip: 'Logout',
-                    icon: const Icon(LucideIcons.logOut, size: 22),
-                    onPressed: _logout,
-                  ),
-                ],
-              ),
+            child: _buildExecutiveTopBar(
+              _vehicle,
+              unifiedStatus,
+              gateStatus,
+              mediaPad,
             ),
           ),
         ],

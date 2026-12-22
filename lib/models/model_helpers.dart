@@ -21,7 +21,15 @@ int toInt(dynamic value, {int fallback = 0}) {
   if (raw == 'off' || raw == 'false' || raw == 'no' || raw == 'inactive') {
     return 0;
   }
-  return int.tryParse(raw) ?? fallback;
+  final parsedInt = int.tryParse(raw);
+  if (parsedInt != null) {
+    return parsedInt;
+  }
+  final parsedNum = double.tryParse(raw);
+  if (parsedNum != null && parsedNum.isFinite) {
+    return parsedNum.round();
+  }
+  return fallback;
 }
 
 double toDouble(dynamic value, {double fallback = 0}) {

@@ -38,7 +38,8 @@ class ForceUpdateService {
     }
 
     try {
-      final info = await InAppUpdate.checkForUpdate();
+      final info = await InAppUpdate.checkForUpdate()
+          .timeout(const Duration(seconds: 4));
 
       // updateAvailability values:
       //   1 = UPDATE_NOT_AVAILABLE
@@ -88,17 +89,21 @@ class ForceUpdateService {
       final platform =
           defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
 
-      final response = await Dio().get<dynamic>(
-        AppUrl.appVersion,
-        queryParameters: <String, dynamic>{
-          'platform': platform,
-          'app_version': version,
-        },
-        options: Options(
-          receiveTimeout: const Duration(seconds: 8),
-          sendTimeout: const Duration(seconds: 8),
+      final response = await Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 4),
+          receiveTimeout: const Duration(seconds: 4),
+          sendTimeout: const Duration(seconds: 4),
         ),
-      );
+      )
+          .get<dynamic>(
+            AppUrl.appVersion,
+            queryParameters: <String, dynamic>{
+              'platform': platform,
+              'app_version': version,
+            },
+          )
+          .timeout(const Duration(seconds: 4));
 
       final body = response.data;
       if (body is! Map) return null;

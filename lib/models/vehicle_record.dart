@@ -203,8 +203,9 @@ class VehicleRecord {
   });
 
   factory VehicleRecord.fromJson(Map<String, dynamic> json) {
+    final rawId = toInt(json['id']);
     return VehicleRecord(
-      id: toInt(json['id']),
+      id: rawId > 0 ? rawId : toInt(json['vehicle_id']),
       userId: toInt(json['user_id']),
       vendorId: toInt(json['created_by']),
       driverId: toInt(json['driver_id']),
@@ -440,7 +441,17 @@ class VehicleRecord {
   /// Alias for typeName (e.g. Car, Truck, Bus, Bike).
   String get vehicleType => typeName;
 
-  bool get engineOn => acc > 0;
+  /// Engine is ON when the vehicle has confirmed live road motion (> 5 km/h)
+  /// OR when the ACC ignition bit is active on a fresh fix (<= 10 min).
+  /// Prevents contradictory "Moving + Engine Off" (lagging/unwired ACC bit)
+  /// and "Stopped/Offline + Engine On" (stale last packet had acc = 1).
+  bool get engineOn {
+    if (isMoving) return true;
+    if (tsEpochMs > 0 || createdAt.isNotEmpty) {
+      return isRecentFix && acc > 0;
+    }
+    return acc > 0;
+  }
 
   /// Live diagnostic flags for proactive hardware health visibility.
   bool get isWeakGps => !isLiveStale && hasLiveLocation && satellites > 0 && satellites < 3;
@@ -511,9 +522,12 @@ class VehicleRecord {
       latitude: source.latitude,
       longitude: source.longitude,
       speed: source.speed,
-      lastSpeed: source.speed > 2
+      // Update lastSpeed ONLY when the incoming fix shows real road movement
+      // (> 5 km/h). Otherwise keep the authoritative stored lastSpeed so SSE
+      // heartbeats and HTTP polls never flip-flop a parked car's last speed.
+      lastSpeed: source.speed > 5
           ? source.speed
-          : (source.lastSpeed > 0 ? source.lastSpeed : lastSpeed),
+          : (lastSpeed > 0 ? lastSpeed : source.lastSpeed),
       todayKm: source.todayKm > 0 ? source.todayKm : todayKm,
       course: source.course,
       acc: source.acc,
@@ -723,7 +737,7 @@ class VehicleRecord {
   /// (`…/status/<stem>_<status>.png`) — moving green / idle orange / stopped
   /// red / offline grey, the same coloured icons the map uses. Falls back to
   /// the plain icon URL if a variant is missing.
-  String get statusIconUrl {
+  String statusIconUrlFor(String status) {
     final url = vehicleIconUrl.trim();
     final slash = url.lastIndexOf('/');
     if (slash < 0) return url;
@@ -731,6 +745,8 @@ class VehicleRecord {
     final file = url.substring(slash + 1);
     final dot = file.lastIndexOf('.');
     final stem = dot > 0 ? file.substring(0, dot) : file;
-    return '$dir/status/${stem}_$statusKey.png';
+    return '$dir/status/${stem}_$status.png';
   }
+
+  String get statusIconUrl => statusIconUrlFor(statusKey);
 }

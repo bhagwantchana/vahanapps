@@ -10,7 +10,8 @@ class RechargeOptions {
     this.rechargeEnabled = true,
     this.upiId = '',
     this.upiPayeeName = 'VahanConnect',
-    this.annualPlanPriceInr = 1200,
+    this.annualPlanPriceInr = 1800,
+    this.isCustomPlan = false,
     this.currencySymbol = 'Rs',
     this.supportPhone = '+91-9988779975',
     this.walletBalance = 0,
@@ -20,6 +21,7 @@ class RechargeOptions {
   final String upiId;
   final String upiPayeeName;
   final double annualPlanPriceInr;
+  final bool isCustomPlan;
   final String currencySymbol;
   final String supportPhone;
   final int walletBalance;
@@ -34,6 +36,10 @@ class RechargeOptions {
         : (enabledRaw == true ||
             enabledRaw == 1 ||
             enabledRaw.toString() == '1');
+    final customRaw = json['is_custom_plan'];
+    final isCustom = customRaw == true ||
+        customRaw == 1 ||
+        customRaw?.toString() == '1';
     return RechargeOptions(
       rechargeEnabled: enabled,
       upiId: toStringValue(json['upi_id']).trim(),
@@ -41,7 +47,8 @@ class RechargeOptions {
         json['upi_payee_name'],
         fallback: 'VahanConnect',
       ),
-      annualPlanPriceInr: price > 0 ? price : 1200,
+      annualPlanPriceInr: price > 0 ? price : 1800,
+      isCustomPlan: isCustom,
       currencySymbol: toStringValue(json['currency_symbol'], fallback: 'Rs'),
       supportPhone: toStringValue(
         json['support_phone'],
@@ -55,31 +62,43 @@ class RechargeOptions {
 class RechargeRepository {
   final NetworkApi _networkApi = NetworkApi();
 
+  static String _cachedToken = '';
+  static RechargeOptions? _cachedOptions;
+
+  static RechargeOptions? peekCached() => _cachedOptions;
+
   Future<String> _getToken() async {
     return await LocalStorage.readValue(PreferencesKey.token) ?? '';
   }
 
   Future<RechargeOptions> fetchOptions() async {
+    final token = await _getToken();
+    if (token != _cachedToken) {
+      _cachedToken = token;
+      _cachedOptions = null;
+    }
     try {
       final response = await _networkApi.sendRequest.post(
         AppUrl.rechargeOptions,
-        options: NetworkApi.buildOptions(authToken: await _getToken()),
+        options: NetworkApi.buildOptions(authToken: token),
       );
       final apiResponse = ApiResponse.fromResponse(response);
       if (apiResponse.flag == 0) {
-        return const RechargeOptions();
+        return _cachedOptions ?? const RechargeOptions();
       }
       final raw = response.data is Map<String, dynamic>
           ? response.data['data']
           : null;
       if (raw is Map<String, dynamic>) {
-        return RechargeOptions.fromJson(raw);
+        final parsed = RechargeOptions.fromJson(raw);
+        _cachedOptions = parsed;
+        return parsed;
       }
-      return const RechargeOptions();
+      return _cachedOptions ?? const RechargeOptions();
     } catch (_) {
-      // Soft-fail to sensible defaults so recharge UI remains usable even
-      // before an admin fills UPI details or on transient blips.
-      return const RechargeOptions();
+      // Soft-fail to last cached user rate or sensible defaults so recharge UI
+      // remains usable on transient network blips.
+      return _cachedOptions ?? const RechargeOptions();
     }
   }
 
