@@ -17,8 +17,9 @@ import 'package:fleet_monitor/screens/profile_screen.dart';
 import 'package:fleet_monitor/services/lifecycle_refresh.dart';
 import 'package:fleet_monitor/services/sse_client.dart';
 import 'package:fleet_monitor/widgets/google_fleet_map.dart';
-import 'package:fleet_monitor/widgets/native_vehicle_map.dart';
+import 'package:fleet_monitor/widgets/native_vehicle_map.dart' show MapStopPin;
 import 'package:fleet_monitor/widgets/parent_pin_picker.dart';
+import 'package:fleet_monitor/widgets/resilient_web_view.dart';
 import 'package:fleet_monitor/widgets/today_journey_drawer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -55,8 +56,11 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
 
   VehicleRecord? _vehicle;
   WebViewController? _webController;
+  String? _webUrl;
   bool _loading = true;
   bool _webLoading = true;
+  bool _forceNativeFallback = false;
+  Timer? _webWatchdog;
   bool _loggingOut = false;
 
   // Live position + telemetry feed (SSE + lifecycle-aware silent fallback),
@@ -98,6 +102,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   @override
   void dispose() {
     _etaTimer?.cancel();
+    _webWatchdog?.cancel();
     _stopLiveSync();
     super.dispose();
   }
@@ -256,30 +261,63 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
         return; // native mode or no web URL -> native fallback in build()
       }
 
+      _webWatchdog?.cancel();
       final controller = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..setBackgroundColor(const Color(0xFF0F172A))
         ..setNavigationDelegate(
           NavigationDelegate(
             onPageStarted: (_) {
               if (mounted) setState(() => _webLoading = true);
             },
             onPageFinished: (_) {
+              _webWatchdog?.cancel();
               if (mounted) setState(() => _webLoading = false);
             },
-            onWebResourceError: (_) {
-              if (mounted) setState(() => _webLoading = false);
+            onWebResourceError: (error) {
+              if (error.isForMainFrame != false) {
+                _fallbackToNativeMap();
+              } else if (mounted) {
+                setState(() => _webLoading = false);
+              }
+            },
+            onHttpError: (error) {
+              final status = error.response?.statusCode ?? 0;
+              if (status >= 500) {
+                _fallbackToNativeMap();
+              }
             },
           ),
         )
         ..loadRequest(parsed);
+      _webWatchdog = Timer(const Duration(seconds: 14), () {
+        if (mounted && _webLoading && _vehicle != null) {
+          _fallbackToNativeMap();
+        }
+      });
       if (!mounted) return;
-      setState(() => _webController = controller);
+      setState(() {
+        _webController = controller;
+        _webUrl = parsed.toString();
+        _forceNativeFallback = false;
+      });
       _startLiveSync(v);
       _ensureMyStopLoaded(v);
     } catch (_) {
       if (!mounted) return;
       setState(() => _loading = false);
     }
+  }
+
+  void _fallbackToNativeMap() {
+    _webWatchdog?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _webLoading = false;
+      _webController = null;
+      _webUrl = null;
+      _forceNativeFallback = true;
+    });
   }
 
   /// Load stops, active delay banner, skips, today's timeline, and saved stop.
@@ -622,23 +660,29 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   }
 
   Widget _buildMap() {
-    // 1) Live web map (preferred — same as the single-vehicle view).
-    if (_webController != null) {
-      return Stack(
-        children: <Widget>[
-          Positioned.fill(child: WebViewWidget(controller: _webController!)),
-          if (_webLoading)
-            const Center(child: CircularProgressIndicator()),
-        ],
+    // 1) Live web map (only when server instructs 'url' AND fallback hasn't
+    //    triggered), isolated from parent overlay rebuilds + SafeArea so iOS
+    //    WKWebView never flashes or turns white under Impeller.
+    if (!_forceNativeFallback && _webController != null) {
+      return ResilientWebView(
+        key: ValueKey<String>('student_wv_${_webUrl ?? ''}'),
+        controller: _webController!,
+        isLoading: _webLoading,
+        url: _webUrl ?? '',
+        onBlankDetected: () {
+          if (_webUrl != null && _webUrl!.isNotEmpty) {
+            _webController?.loadRequest(Uri.parse(_webUrl!));
+          }
+        },
       );
     }
     // 2) Still loading the vehicle list.
     if (_loading && _vehicle == null) {
       return const Center(child: CircularProgressIndicator());
     }
-    // 3) Have a vehicle in native mode or without web URL → live native map.
+    // 3) Native Google Maps SDK for every parent phone (avoids MapLibre GL
+    //    native crashes on iOS & budget Android GPUs).
     if (_vehicle != null) {
-      final mapProvider = _vehicle!.settings?.mobileMapProvider ?? 'google';
       final stops = <MapStopPin>[
         for (final st in _routeStops)
           MapStopPin(
@@ -647,29 +691,15 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
             st.seq > 0 ? '${st.seq}. ${st.name}' : st.name,
           ),
       ];
-      if (mapProvider.toLowerCase() == 'google') {
-        return GoogleFleetMap(
-          vehicles: <VehicleRecord>[_vehicle!],
-          followVehicleId: _vehicle!.id,
-          trailPoints: _liveTrail
-              .map((p) => gmaps.LatLng(p.latitude, p.longitude))
-              .toList(),
-          stops: stops,
-          onVehicleTap: (_) {},
-        );
-      }
-      return NativeVehicleMap(
+      return GoogleFleetMap(
+        key: ValueKey<int>(_vehicle!.id),
         vehicles: <VehicleRecord>[_vehicle!],
-        focusVehicle: _vehicle,
-        trailPoints: _liveTrail,
-        followFocusedVehicle: true,
-        moveAnimationDuration: const Duration(milliseconds: 2500),
-        mapProvider: mapProvider,
-        // Every stop on the child's route, so the map reads as a journey —
-        // not one bus wandering an empty map.
+        followVehicleId: _vehicle!.id,
+        trailPoints: _liveTrail
+            .map((p) => gmaps.LatLng(p.latitude, p.longitude))
+            .toList(),
         stops: stops,
-        emptyTitle: 'No live location yet',
-        emptySubtitle: 'The tracking map will appear once your vehicle reports.',
+        bottomInset: 64,
         onVehicleTap: (_) {},
       );
     }
@@ -833,348 +863,330 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
           )
         : null;
 
+    final mediaPad = MediaQuery.paddingOf(context);
+    final TimelineEvent? halt =
+        (_vehicle != null && !_showPinPrompt && !_dismissedHaltProof)
+            ? _latestHomePinHalt(chosenStop)
+            : null;
+    final strings = AppStrings.of(context);
+    final haltDurSec = halt?.dwellSeconds ?? 0;
+    final haltDurTxt = haltDurSec >= 60
+        ? '${haltDurSec ~/ 60}m ${haltDurSec % 60}s'
+        : (haltDurSec > 0 ? '${haltDurSec}s' : 'briefly');
+
     return Scaffold(
-      body: SafeArea(
-        child: Stack(
-          children: <Widget>[
-            Positioned.fill(child: _buildMap()),
+      body: Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: RepaintBoundary(child: _buildMap()),
+          ),
+          Positioned(
+            left: 12,
+            right: 12,
+            top: mediaPad.top + 84,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (_activeDelay != null) ...<Widget>[
+                  BusDelayAlertBanner(
+                    delay: _activeDelay!,
+                    compact: true,
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Expanded(
+                      child: (progress != null &&
+                              (_routeStops.isNotEmpty ||
+                                  chosenStop != null ||
+                                  (gateStatus?.hasBadge ?? false)))
+                          ? Align(
+                              alignment: Alignment.topLeft,
+                              child: RouteProgressPill(
+                                progress: progress,
+                                gateStatus: gateStatus,
+                                compact: true,
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    if (_vehicle != null) ...<Widget>[
+                      const SizedBox(width: 8),
+                      _buildMyStopControl(_vehicle!),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          // Live "Today's Journey" timeline drawer trigger on bottom-left.
+          if (_vehicle != null)
+            Positioned(
+              left: 12,
+              bottom: mediaPad.bottom + 16,
+              child: Material(
+                color: Theme.of(context).cardTheme.color ?? Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                elevation: 4,
+                shadowColor: Colors.black38,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(24),
+                  onTap: () {
+                    final veh = _vehicle!;
+                    showTodayJourneyDrawer(
+                      context: context,
+                      vehicle: veh,
+                      events: _timeline,
+                      highlightStopName: chosenStop?.name,
+                      onRefresh: () => _loadDayTimeline(veh),
+                      onLoadStopVisits: () => _trackRepository
+                          .fetchStopVisitReport(imei: veh.imei),
+                    );
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const Icon(
+                          LucideIcons.calendarClock,
+                          size: 16,
+                          color: AppTheme.primaryBlue,
+                        ),
+                        const SizedBox(width: 7),
+                        Text(
+                          strings.t('today_journey'),
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          // Live Parent Share Card button on bottom-right.
+          if (_vehicle != null)
+            Positioned(
+              right: 12,
+              bottom: mediaPad.bottom + 16,
+              child: Material(
+                color: Theme.of(context).cardTheme.color ?? Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                elevation: 4,
+                shadowColor: Colors.black38,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(24),
+                  onTap: () {
+                    final veh = _vehicle!;
+                    final parts = <String>['Bus: ${veh.displayName}'];
+                    if (gateStatus?.hasBadge == true) {
+                      if (gateStatus!.state == SchoolGateState.atSchool) {
+                        parts.add('Status: ${strings.t('at_school_badge')}');
+                      } else if (gateStatus.state == SchoolGateState.afternoonTrip) {
+                        parts.add('Status: ${strings.t('afternoon_trip_badge')}');
+                      } else if (gateStatus.state == SchoolGateState.morningTrip) {
+                        parts.add('Status: ${strings.t('morning_trip_badge')}');
+                      }
+                    } else {
+                      parts.add('Status: ${veh.statusLabel}');
+                    }
+                    if (progress?.stopsAway != null) {
+                      parts.add(
+                        progress!.stopsAway == 0
+                            ? strings.t('bus_at_your_stop')
+                            : '${progress.stopsAway} stop(s) away',
+                      );
+                    }
+                    parts.add('Speed: ${veh.speed.round()} km/h (Today: ${veh.todayKm.toStringAsFixed(1)} km)');
+                    if (_activeDelay != null) {
+                      parts.add('Delay Notice: ${_activeDelay!.delayMinutes} min');
+                    }
+                    if (busLat != 0 || busLng != 0) {
+                      parts.add('Live Pin: https://maps.google.com/?q=$busLat,$busLng');
+                    }
+                    Share.share(parts.join('\n'));
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const Icon(
+                          LucideIcons.share2,
+                          size: 16,
+                          color: AppTheme.primaryGreen,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          strings.t('share_live_bus'),
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          // Auto pickup/drop proof card when the bus halted near parent's Home Pin.
+          if (halt != null)
             Positioned(
               left: 12,
               right: 12,
-              top: 84,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  if (_activeDelay != null) ...<Widget>[
-                    BusDelayAlertBanner(
-                      delay: _activeDelay!,
-                      compact: true,
+              bottom: mediaPad.bottom + 72,
+              child: Material(
+                color: const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(16),
+                elevation: 4,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: AppTheme.primaryGreen.withValues(alpha: 0.4),
                     ),
-                    const SizedBox(height: 8),
-                  ],
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  ),
+                  child: Row(
                     children: <Widget>[
-                      Expanded(
-                        child: (progress != null &&
-                                (_routeStops.isNotEmpty ||
-                                    chosenStop != null ||
-                                    (gateStatus?.hasBadge ?? false)))
-                            ? Align(
-                                alignment: Alignment.topLeft,
-                                child: RouteProgressPill(
-                                  progress: progress,
-                                  gateStatus: gateStatus,
-                                  compact: true,
-                                ),
-                              )
-                            : const SizedBox.shrink(),
+                      const Icon(
+                        Icons.check_circle_rounded,
+                        color: AppTheme.primaryGreen,
+                        size: 20,
                       ),
-                      if (_vehicle != null) ...<Widget>[
-                        const SizedBox(width: 8),
-                        _buildMyStopControl(_vehicle!),
-                      ],
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(
+                              strings.t('home_pin_halt_title'),
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF065F46),
+                              ),
+                            ),
+                            Text(
+                              strings.tf('home_pin_halt_sub', {
+                                'dur': haltDurTxt,
+                                'time': halt.time,
+                              }),
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF047857),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.close, size: 17, color: Color(0xFF047857)),
+                        onPressed: () => setState(() => _dismissedHaltProof = true),
+                      ),
                     ],
                   ),
-                ],
+                ),
               ),
             ),
-            // Live "Today's Journey" timeline drawer trigger on bottom-left.
-            if (_vehicle != null)
-              Positioned(
-                left: 12,
-                bottom: 16,
-                child: Material(
-                  color: Theme.of(context).cardTheme.color ?? Colors.white,
-                  borderRadius: BorderRadius.circular(24),
-                  elevation: 4,
-                  shadowColor: Colors.black38,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(24),
-                    onTap: () {
-                      final veh = _vehicle!;
-                      showTodayJourneyDrawer(
-                        context: context,
-                        vehicle: veh,
-                        events: _timeline,
-                        highlightStopName: chosenStop?.name,
-                        onRefresh: () => _loadDayTimeline(veh),
-                        onLoadStopVisits: () => _trackRepository
-                            .fetchStopVisitReport(imei: veh.imei),
-                      );
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+          // Gentle, snoozeable Home Pin onboarding prompt for unpinned parents.
+          if (_vehicle != null && _showPinPrompt)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: mediaPad.bottom + 72,
+              child: Material(
+                color: Theme.of(context).cardTheme.color ?? Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                elevation: 6,
+                shadowColor: Colors.black38,
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
                         children: <Widget>[
-                          const Icon(
-                            LucideIcons.calendarClock,
-                            size: 16,
-                            color: AppTheme.primaryBlue,
-                          ),
-                          const SizedBox(width: 7),
-                          Text(
-                            AppStrings.of(context).t('today_journey'),
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
+                          Container(
+                            padding: const EdgeInsets.all(7),
+                            decoration: BoxDecoration(
+                              color: AppTheme.primaryGreen
+                                  .withValues(alpha: 0.12),
+                              shape: BoxShape.circle,
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            // Live Parent Share Card button on bottom-right.
-            if (_vehicle != null)
-              Positioned(
-                right: 12,
-                bottom: 16,
-                child: Material(
-                  color: Theme.of(context).cardTheme.color ?? Colors.white,
-                  borderRadius: BorderRadius.circular(24),
-                  elevation: 4,
-                  shadowColor: Colors.black38,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(24),
-                    onTap: () {
-                      final veh = _vehicle!;
-                      final strings = AppStrings.of(context);
-                      final parts = <String>['Bus: ${veh.displayName}'];
-                      if (gateStatus?.hasBadge == true) {
-                        if (gateStatus!.state == SchoolGateState.atSchool) {
-                          parts.add('Status: ${strings.t('at_school_badge')}');
-                        } else if (gateStatus.state == SchoolGateState.afternoonTrip) {
-                          parts.add('Status: ${strings.t('afternoon_trip_badge')}');
-                        } else if (gateStatus.state == SchoolGateState.morningTrip) {
-                          parts.add('Status: ${strings.t('morning_trip_badge')}');
-                        }
-                      } else {
-                        parts.add('Status: ${veh.statusLabel}');
-                      }
-                      if (progress?.stopsAway != null) {
-                        parts.add(
-                          progress!.stopsAway == 0
-                              ? strings.t('bus_at_your_stop')
-                              : '${progress.stopsAway} stop(s) away',
-                        );
-                      }
-                      parts.add('Speed: ${veh.speed.round()} km/h (Today: ${veh.todayKm.toStringAsFixed(1)} km)');
-                      if (_activeDelay != null) {
-                        parts.add('Delay Notice: ${_activeDelay!.delayMinutes} min');
-                      }
-                      if (busLat != 0 || busLng != 0) {
-                        parts.add('Live Pin: https://maps.google.com/?q=$busLat,$busLng');
-                      }
-                      Share.share(parts.join('\n'));
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          const Icon(
-                            LucideIcons.share2,
-                            size: 16,
-                            color: AppTheme.primaryGreen,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            AppStrings.of(context).t('share_live_bus'),
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            // Auto pickup/drop proof card when the bus halted near parent's Home Pin.
-            if (_vehicle != null && !_showPinPrompt && !_dismissedHaltProof)
-              Builder(
-                builder: (context) {
-                  final halt = _latestHomePinHalt(chosenStop);
-                  if (halt == null) return const SizedBox.shrink();
-                  final durSec = halt.dwellSeconds ?? 0;
-                  final durTxt = durSec >= 60
-                      ? '${durSec ~/ 60}m ${durSec % 60}s'
-                      : (durSec > 0 ? '${durSec}s' : 'briefly');
-                  final strings = AppStrings.of(context);
-                  return Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: 72,
-                    child: Material(
-                      color: const Color(0xFFECFDF5),
-                      borderRadius: BorderRadius.circular(16),
-                      elevation: 4,
-                      child: Container(
-                        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: AppTheme.primaryGreen.withValues(alpha: 0.4),
-                          ),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            const Icon(
-                              Icons.check_circle_rounded,
+                            child: const Icon(
+                              LucideIcons.home,
+                              size: 16,
                               color: AppTheme.primaryGreen,
-                              size: 20,
                             ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Text(
-                                    strings.t('home_pin_halt_title'),
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFF065F46),
-                                    ),
-                                  ),
-                                  Text(
-                                    strings.tf('home_pin_halt_sub', {
-                                      'dur': durTxt,
-                                      'time': halt.time,
-                                    }),
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFF047857),
-                                    ),
-                                  ),
-                                ],
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              strings.t('pin_prompt_title'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13.5,
                               ),
                             ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(Icons.close, size: 17, color: Color(0xFF047857)),
-                              onPressed: () => setState(() => _dismissedHaltProof = true),
-                            ),
-                          ],
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () => _dismissPinPrompt(),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        strings.t('pin_prompt_body_voice'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey.shade600,
                         ),
                       ),
-                    ),
-                  );
-                },
-              ),
-            // Gentle, snoozeable Home Pin onboarding prompt for unpinned parents.
-            if (_vehicle != null && _showPinPrompt)
-              Positioned(
-                left: 12,
-                right: 12,
-                bottom: 72,
-                child: Material(
-                  color: Theme.of(context).cardTheme.color ?? Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                  elevation: 6,
-                  shadowColor: Colors.black38,
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            Container(
-                              padding: const EdgeInsets.all(7),
-                              decoration: BoxDecoration(
-                                color: AppTheme.primaryGreen
-                                    .withValues(alpha: 0.12),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                LucideIcons.home,
-                                size: 16,
-                                color: AppTheme.primaryGreen,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                AppStrings.of(context).t('pin_prompt_title'),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13.5,
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(Icons.close, size: 18),
-                              onPressed: () => _dismissPinPrompt(),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          AppStrings.of(context).t('pin_prompt_body_voice'),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey.shade600,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: ElevatedButton.icon(
-                                icon: _pinningCurrentLoc
-                                    ? const SizedBox(
-                                        width: 14,
-                                        height: 14,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: Colors.white,
-                                        ),
-                                      )
-                                    : const Icon(
-                                        LucideIcons.locateFixed,
-                                        size: 15,
+                      const SizedBox(height: 10),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              icon: _pinningCurrentLoc
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
                                       ),
-                                label: Text(
-                                  AppStrings.of(context)
-                                      .t('use_current_location'),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppTheme.primaryGreen,
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 8,
-                                  ),
-                                  textStyle: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                onPressed: _pinningCurrentLoc
-                                    ? null
-                                    : () => _pinCurrentLocation(_vehicle!),
+                                    )
+                                  : const Icon(
+                                      LucideIcons.locateFixed,
+                                      size: 15,
+                                    ),
+                              label: Text(
+                                strings.t('use_current_location'),
+                                overflow: TextOverflow.ellipsis,
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            OutlinedButton(
-                              style: OutlinedButton.styleFrom(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.primaryGreen,
+                                foregroundColor: Colors.white,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 10,
                                   vertical: 8,
@@ -1186,95 +1198,111 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                               ),
                               onPressed: _pinningCurrentLoc
                                   ? null
-                                  : () {
-                                      setState(() => _showPinPrompt = false);
-                                      _showMyStopPicker(_vehicle!);
-                                    },
-                              child: Text(
-                                AppStrings.of(context).t('pick_on_map'),
+                                  : () => _pinCurrentLocation(_vehicle!),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              textStyle: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
-                          ],
-                        ),
+                            onPressed: _pinningCurrentLoc
+                                ? null
+                                : () {
+                                    setState(() => _showPinPrompt = false);
+                                    _showMyStopPicker(_vehicle!);
+                                  },
+                            child: Text(
+                              strings.t('pick_on_map'),
+                            ),
+                          ),
+                        ],
+                      ),
                       if (_pinDismissCount >= 1)
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton(
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                              ),
-                              onPressed: () =>
-                                  _dismissPinPrompt(permanent: true),
-                              child: Text(
-                                AppStrings.of(context).t('dont_ask_again'),
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: Colors.grey.shade600,
-                                ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                            ),
+                            onPressed: () =>
+                                _dismissPinPrompt(permanent: true),
+                            child: Text(
+                              strings.t('dont_ask_again'),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.grey.shade600,
                               ),
                             ),
                           ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            // Solid top header — taller and flush to the top edge so it covers
-            // the web map's own controls (follow / layer buttons) that a
-            // student sub-user shouldn't see. Vehicle name + profile + logout.
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 14, 8, 16),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).cardTheme.color ?? Colors.white,
-                  borderRadius: const BorderRadius.only(
-                    bottomLeft: Radius.circular(18),
-                    bottomRight: Radius.circular(18),
-                  ),
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.12),
-                      blurRadius: 10,
-                    ),
-                  ],
-                ),
-                child: Row(
-                  children: <Widget>[
-                    const Icon(LucideIcons.mapPin,
-                        size: 20, color: Color(0xFF4A688A)),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 16,
-                          color: Theme.of(context).colorScheme.onSurface,
                         ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Profile',
-                      icon: const Icon(LucideIcons.user, size: 22),
-                      onPressed: _openProfile,
-                    ),
-                    IconButton(
-                      tooltip: 'Logout',
-                      icon: const Icon(LucideIcons.logOut, size: 22),
-                      onPressed: _logout,
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ],
-        ),
+          // Solid top header — taller and flush to the top edge so it covers
+          // the web map's own controls (follow / layer buttons) that a
+          // student sub-user shouldn't see. Vehicle name + profile + logout.
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            child: Container(
+              padding: EdgeInsets.fromLTRB(16, mediaPad.top + 14, 8, 16),
+              decoration: BoxDecoration(
+                color: Theme.of(context).cardTheme.color ?? Colors.white,
+                borderRadius: const BorderRadius.only(
+                  bottomLeft: Radius.circular(18),
+                  bottomRight: Radius.circular(18),
+                ),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.12),
+                    blurRadius: 10,
+                  ),
+                ],
+              ),
+              child: Row(
+                children: <Widget>[
+                  const Icon(LucideIcons.mapPin,
+                      size: 20, color: Color(0xFF4A688A)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Profile',
+                    icon: const Icon(LucideIcons.user, size: 22),
+                    onPressed: _openProfile,
+                  ),
+                  IconButton(
+                    tooltip: 'Logout',
+                    icon: const Icon(LucideIcons.logOut, size: 22),
+                    onPressed: _logout,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

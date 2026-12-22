@@ -38,6 +38,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:fleet_monitor/widgets/resilient_web_view.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:fleet_monitor/l10n/app_strings.dart';
 export 'package:fleet_monitor/widgets/today_journey_drawer.dart' show vehicleTypeWordKey;
@@ -2659,6 +2660,7 @@ class _VehicleLiveMapScreenState extends State<VehicleLiveMapScreen> {
     final parsed = Uri.parse(widget.url);
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(const Color(0xFF0F172A))
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (_) {
@@ -2689,8 +2691,13 @@ class _VehicleLiveMapScreenState extends State<VehicleLiveMapScreen> {
       ),
       body: Stack(
         children: <Widget>[
-          WebViewWidget(controller: _controller),
-          if (_isLoading) const Center(child: CircularProgressIndicator()),
+          Positioned.fill(
+            child: ResilientWebView(
+              controller: _controller,
+              url: widget.url,
+              isLoading: _isLoading,
+            ),
+          ),
           if (vehicle != null)
             Positioned(
               left: 0,

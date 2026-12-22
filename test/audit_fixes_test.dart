@@ -12,6 +12,7 @@ import 'package:fleet_monitor/models/vechile_list_model.dart';
 import 'package:fleet_monitor/networks/network_api.dart';
 import 'package:fleet_monitor/providers/login_provider.dart';
 import 'package:fleet_monitor/screens/login_screen.dart';
+import 'package:fleet_monitor/screens/student_map_screen.dart';
 import 'package:fleet_monitor/screens/vehicle_list.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -150,6 +151,46 @@ void main() {
 
     final bell = tester.widget<Icon>(find.byIcon(LucideIcons.bell));
     expect(bell.color, isNot(const Color(0xFF1A1A1A)));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('StudentMapScreen renders cleanly on compact 320x568 phones', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 568));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final authCubit = _FakeAuthCubit();
+    final homeCubit = _FakeHomeCubit();
+    final vehicleCubit = _FakeVehicleCubit();
+    final profileCubit = _FakeProfileCubit();
+    addTearDown(authCubit.close);
+    addTearDown(homeCubit.close);
+    addTearDown(vehicleCubit.close);
+    addTearDown(profileCubit.close);
+
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider<AuthCubit>.value(value: authCubit),
+          BlocProvider<HomeCubit>.value(value: homeCubit),
+          BlocProvider<VehicleCubit>.value(value: vehicleCubit),
+          BlocProvider<ProfileCubit>.value(value: profileCubit),
+        ],
+        child: const MaterialApp(
+          localizationsDelegates: <LocalizationsDelegate<dynamic>>[
+            AppStrings.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: AppStrings.supportedLocales,
+          home: StudentMapScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.byType(StudentMapScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

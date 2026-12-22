@@ -447,6 +447,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _loadedUrl = url;
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(const Color(0xFF0F172A))
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (_) {
@@ -802,6 +803,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 : (_controller == null
                     ? _EmptyMapState(title: AppStrings.of(context).t('loading_map'))
                     : WebViewWidget(
+                        key: ValueKey<String>(
+                          _loadedUrl.isNotEmpty ? _loadedUrl : 'home_web_map',
+                        ),
                         controller: _controller!,
                         // Claim ALL touch gestures inside the webview's
                         // bounds before the outer ListView gets a chance.

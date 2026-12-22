@@ -33,7 +33,54 @@ Future<void> main() async {
     // context.startActivity from a non-Activity context without
     // FLAG_ACTIVITY_NEW_TASK. Hybrid composition fixes the crash and keeps the
     // clickable OpenStreetMap / OpenFreeMap attribution intact.
-    MapLibreMap.useHybridComposition = true;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      MapLibreMap.useHybridComposition = true;
+    }
+
+    // Never leave any phone (old or new, Android or iOS) staring at a silent
+    // release-mode white/blank error box if a widget throws during build().
+    ErrorWidget.builder = (FlutterErrorDetails details) {
+      if (kDebugMode) {
+        return ErrorWidget(details.exception);
+      }
+      return Material(
+        color: const Color(0xFFF8FAFC),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Icon(
+                  Icons.warning_amber_rounded,
+                  size: 40,
+                  color: Color(0xFFD97706),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Something went wrong displaying this view.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Please reopen the app or pull down to refresh.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Color(0xFF475569),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    };
 
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
