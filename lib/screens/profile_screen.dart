@@ -1,4 +1,9 @@
+import 'package:dio/dio.dart';
+import 'package:fleet_monitor/constant/api.dart';
 import 'package:fleet_monitor/constant/app_theme.dart';
+import 'package:fleet_monitor/constant/preferences.dart';
+import 'package:fleet_monitor/constant/preferences_key.dart';
+import 'package:fleet_monitor/networks/network_api.dart';
 import 'package:fleet_monitor/cubits/alerts_cubit/alerts_cubit.dart';
 import 'package:fleet_monitor/cubits/auth_cubit/auth_cubit.dart';
 import 'package:fleet_monitor/cubits/home_cubit/home_cubit.dart';
@@ -142,6 +147,193 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (mounted) {
       setState(() => _biometricBusy = false);
     }
+  }
+
+  Future<void> _showDeleteAccountDialog() async {
+    final passwordCtrl = TextEditingController();
+    final reasonCtrl = TextEditingController();
+    final canUseBio = _biometricEnabled && _biometricSupported;
+    bool submitting = false;
+    String? errorText;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            Future<void> submit({required bool viaBiometric}) async {
+              if (submitting) return;
+              if (viaBiometric) {
+                final ok = await BiometricAuthService.authenticate(
+                  reason: 'Confirm account deletion request',
+                );
+                if (!ok) return;
+              } else if (passwordCtrl.text.trim().isEmpty) {
+                setDialogState(() {
+                  errorText = 'Please enter your current password.';
+                });
+                return;
+              }
+
+              setDialogState(() {
+                submitting = true;
+                errorText = null;
+              });
+
+              try {
+                final token =
+                    await LocalStorage.readValue(PreferencesKey.token) ?? '';
+                final res = await NetworkApi().sendRequest.post<dynamic>(
+                  AppUrl.requestAccountDeletion,
+                  data: FormData.fromMap(<String, dynamic>{
+                    if (!viaBiometric) 'password': passwordCtrl.text.trim(),
+                    'biometric_confirmed': viaBiometric ? '1' : '0',
+                    'reason': reasonCtrl.text.trim(),
+                  }),
+                  options: NetworkApi.buildOptions(authToken: token),
+                );
+                final raw = res.data;
+                final flag = raw is Map ? (raw['flag'] ?? 0) : 0;
+                final msg = raw is Map && raw['message'] != null
+                    ? raw['message'].toString()
+                    : 'Account deletion request submitted.';
+                if (flag == 1 || flag == '1') {
+                  final simulated = raw is Map &&
+                      raw['data'] is Map &&
+                      (raw['data']['simulated'] == 1 ||
+                          raw['data']['simulated'] == '1');
+                  if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(msg),
+                      backgroundColor: AppTheme.primaryGreen,
+                    ),
+                  );
+                  if (!simulated) {
+                    await _logout();
+                  }
+                } else {
+                  setDialogState(() {
+                    submitting = false;
+                    errorText = msg;
+                  });
+                }
+              } catch (e) {
+                setDialogState(() {
+                  submitting = false;
+                  errorText = NetworkApi.parseError(e);
+                });
+              }
+            }
+
+            return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              title: const Row(
+                children: <Widget>[
+                  Icon(Icons.warning_amber_rounded, color: AppColors.red),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Delete Account',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Text(
+                      'Your profile, credentials, alerts, and personal data will be queued for permanent removal within 30 days.',
+                      style: TextStyle(fontSize: 13, height: 1.4),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: passwordCtrl,
+                      obscureText: true,
+                      enabled: !submitting,
+                      decoration: InputDecoration(
+                        labelText: 'Current Password',
+                        isDense: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: reasonCtrl,
+                      enabled: !submitting,
+                      maxLines: 2,
+                      decoration: InputDecoration(
+                        labelText: 'Reason (optional)',
+                        isDense: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                    if (errorText != null) ...<Widget>[
+                      const SizedBox(height: 10),
+                      Text(
+                        errorText!,
+                        style: const TextStyle(
+                          color: AppColors.red,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed:
+                      submitting ? null : () => Navigator.of(dialogCtx).pop(),
+                  child: const Text('Cancel'),
+                ),
+                if (canUseBio)
+                  OutlinedButton.icon(
+                    onPressed: submitting
+                        ? null
+                        : () => submit(viaBiometric: true),
+                    icon: const Icon(Icons.fingerprint_rounded, size: 17),
+                    label: const Text('Biometric'),
+                  ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.red,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: submitting
+                      ? null
+                      : () => submit(viaBiometric: false),
+                  child: submitting
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Confirm Delete'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    passwordCtrl.dispose();
+    reasonCtrl.dispose();
   }
 
   Future<void> _logout() async {
@@ -391,6 +583,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       );
                     },
                   ),
+                  _settingsItem(
+                    Icons.description_outlined,
+                    'Terms & Conditions',
+                    'Read service terms and usage policy',
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => const WebPageScreen(
+                            title: 'Terms & Conditions',
+                            url: 'https://vahanconnect.com/terms-and-conditions',
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                   GapWidget(size: 8),
                   _sectionHeader(AppStrings.of(context).t('preferences')),
                   _buildLanguageTile(),
@@ -398,6 +606,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   _buildDashboardTile(),
                   _buildAlertsTile(),
                   _buildVoiceAlertsTile(),
+                  if (!widget.isStudent) ...<Widget>[
+                    GapWidget(size: 8),
+                    _settingsItem(
+                      Icons.delete_forever_outlined,
+                      'Delete Account',
+                      'Request permanent removal of your account & data',
+                      onTap: _showDeleteAccountDialog,
+                    ),
+                  ],
                   GapWidget(size: 16),
                   if (_appVersion.isNotEmpty)
                     Text(

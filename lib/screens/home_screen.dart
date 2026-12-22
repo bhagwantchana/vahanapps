@@ -372,7 +372,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       },
                       icon: const Icon(LucideIcons.wallet, size: 17),
                       label: Text(
-                        strings.t('recharge_now'),
+                        defaultTargetPlatform == TargetPlatform.iOS
+                            ? 'Request Extension'
+                            : strings.t('recharge_now'),
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),

@@ -1876,7 +1876,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
-                                  AppStrings.of(context).t('recharge'),
+                                  defaultTargetPlatform == TargetPlatform.iOS
+                                      ? 'Extend'
+                                      : AppStrings.of(context).t('recharge'),
                                   style: const TextStyle(
                                     fontSize: 9.5,
                                     fontWeight: FontWeight.w800,

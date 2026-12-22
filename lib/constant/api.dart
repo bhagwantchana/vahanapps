@@ -91,4 +91,6 @@ class AppUrl {
   static const String broadcastBusDelay = '${baseUrl}broadcastBusDelay';
   static const String rechargeOptions = '${baseUrl}rechargeOptions';
   static const String submitRechargeRequest = '${baseUrl}submitRechargeRequest';
+  static const String requestAccountDeletion =
+      '${baseUrl}requestAccountDeletion';
 }

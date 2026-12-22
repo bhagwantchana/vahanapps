@@ -101,6 +101,16 @@
 	     export-compliance questionnaire on every TestFlight build. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- Required on iOS 9+ so canLaunchUrl() succeeds for Help & Support
+	     tel:/mailto: links and external map navigation handoffs. -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>tel</string>
+		<string>mailto</string>
+		<string>comgooglemaps</string>
+		<string>iosamgooglemaps</string>
+		<string>whatsapp</string>
+	</array>
 	<!-- Allow plain HTTP for the tracking dashboard during development.
 	     Remove or scope to your specific domain before App Store release. -->
 	<key>NSAppTransportSecurity</key>

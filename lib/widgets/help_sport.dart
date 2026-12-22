@@ -76,9 +76,9 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
 
   Future<void> _launch(String scheme, String value) async {
     final uri = Uri.parse('$scheme:$value');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
-    }
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
   }
 
   @override

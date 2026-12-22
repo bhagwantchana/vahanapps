@@ -69,7 +69,7 @@
                  a phantom channel the app never created. -->
             <meta-data
                 android:name="com.google.firebase.messaging.default_notification_channel_id"
-                android:value="fleet_monitor_alert_channel_v3" />
+                android:value="fleet_monitor_alert_channel_v6" />
 
             <meta-data
                 android:name="com.google.firebase.messaging.default_notification_icon"
@@ -98,6 +98,12 @@
         <uses-library
             android:name="org.apache.http.legacy"
             android:required="false" />
+        <!-- Strip geolocator's unused foreground location service so Play
+             Console does not demand an FGS location video declaration on SDK 36.
+             One-shot Geolocator.getCurrentPosition() continues working normally. -->
+        <service
+            android:name="com.baseflow.geolocator.GeolocatorLocationService"
+            tools:node="remove" />
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
@@ -138,6 +144,10 @@
         <intent>
             <action android:name="android.intent.action.SENDTO" />
             <data android:scheme="mailto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="upi" />
         </intent>
     </queries>
 </manifest>

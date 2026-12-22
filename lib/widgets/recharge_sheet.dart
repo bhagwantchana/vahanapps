@@ -2,6 +2,7 @@ import 'package:fleet_monitor/constant/app_theme.dart';
 import 'package:fleet_monitor/l10n/app_strings.dart';
 import 'package:fleet_monitor/models/vehicle_record.dart';
 import 'package:fleet_monitor/repositorys/recharge_repository.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -185,6 +186,7 @@ class _RechargeSheetState extends State<RechargeSheet> {
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final vehicles = _eligibleVehicles;
+    final isIos = defaultTargetPlatform == TargetPlatform.iOS;
     final priceLabel = _options.annualPlanPriceInr.toStringAsFixed(0);
     final totalLabel = _totalAmount.toStringAsFixed(0);
 
@@ -233,14 +235,18 @@ class _RechargeSheetState extends State<RechargeSheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(
-                          strings.t('recharge_plan_title'),
+                          isIos
+                              ? 'Request GPS Hardware & SIM Extension'
+                              : strings.t('recharge_plan_title'),
                           style: const TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w900,
                           ),
                         ),
                         Text(
-                          '${_options.currencySymbol} $priceLabel / ${strings.t('year_1')} · ${_options.supportPhone}',
+                          isIos
+                              ? 'Support: ${_options.supportPhone}'
+                              : '${_options.currencySymbol} $priceLabel / ${strings.t('year_1')} · ${_options.supportPhone}',
                           style: TextStyle(
                             fontSize: 12,
                             color: Colors.grey.shade600,
@@ -259,7 +265,9 @@ class _RechargeSheetState extends State<RechargeSheet> {
                     child: ChoiceChip(
                       label: Center(
                         child: Text(
-                          '${strings.t('year_1')} (${_options.currencySymbol} $priceLabel)',
+                          isIos
+                              ? strings.t('year_1')
+                              : '${strings.t('year_1')} (${_options.currencySymbol} $priceLabel)',
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
@@ -272,7 +280,9 @@ class _RechargeSheetState extends State<RechargeSheet> {
                     child: ChoiceChip(
                       label: Center(
                         child: Text(
-                          '${strings.t('years_2')} (${_options.currencySymbol} ${(_options.annualPlanPriceInr * 2).toStringAsFixed(0)})',
+                          isIos
+                              ? strings.t('years_2')
+                              : '${strings.t('years_2')} (${_options.currencySymbol} ${(_options.annualPlanPriceInr * 2).toStringAsFixed(0)})',
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
@@ -326,41 +336,43 @@ class _RechargeSheetState extends State<RechargeSheet> {
                   },
                 ),
               ),
-              const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: AppTheme.primaryBlue.withValues(alpha: 0.07),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: <Widget>[
-                    Text(
-                      '${_selectedDeviceIds.length} × $_years yr',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
+              if (!isIos) ...<Widget>[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primaryBlue.withValues(alpha: 0.07),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      Text(
+                        '${_selectedDeviceIds.length} × $_years yr',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
                       ),
-                    ),
-                    Text(
-                      '${strings.t('total')}: ${_options.currencySymbol} $totalLabel',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w900,
-                        fontSize: 16,
-                        color: AppTheme.primaryBlue,
+                      Text(
+                        '${strings.t('total')}: ${_options.currencySymbol} $totalLabel',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 16,
+                          color: AppTheme.primaryBlue,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
+              ],
               if (_loadingOptions)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 10),
                   child: LinearProgressIndicator(minHeight: 2),
                 ),
-              if (_options.hasUpi) ...<Widget>[
+              if (!isIos && _options.hasUpi) ...<Widget>[
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
@@ -425,9 +437,11 @@ class _RechargeSheetState extends State<RechargeSheet> {
                             )
                           : const Icon(LucideIcons.checkCircle2, size: 18),
                       label: Text(
-                        _utrController.text.trim().isNotEmpty
-                            ? strings.t('confirm_upi_recharge')
-                            : strings.t('submit_recharge_request'),
+                        isIos
+                            ? 'Request Service Callback'
+                            : (_utrController.text.trim().isNotEmpty
+                                ? strings.t('confirm_upi_recharge')
+                                : strings.t('submit_recharge_request')),
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),

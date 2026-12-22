@@ -6,6 +6,7 @@ import 'package:fleet_monitor/cubits/vehicles_cubit/vehicle_state.dart';
 import 'package:fleet_monitor/l10n/app_strings.dart';
 import 'package:fleet_monitor/models/vehicle_record.dart';
 import 'package:fleet_monitor/widgets/recharge_sheet.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -161,7 +162,9 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                       ),
                       icon: const Icon(LucideIcons.wallet, size: 17),
                       label: Text(
-                        '${strings.t('recharge_now')} (${expired + expiring})',
+                        defaultTargetPlatform == TargetPlatform.iOS
+                            ? 'Request Extension (${expired + expiring})'
+                            : '${strings.t('recharge_now')} (${expired + expiring})',
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
@@ -391,7 +394,9 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                                   borderRadius: BorderRadius.circular(14),
                                 ),
                                 child: Text(
-                                  strings.t('recharge'),
+                                  defaultTargetPlatform == TargetPlatform.iOS
+                                      ? 'Extend'
+                                      : strings.t('recharge'),
                                   style: const TextStyle(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w800,

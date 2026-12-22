@@ -1,8 +1,13 @@
+import 'package:fleet_monitor/l10n/app_strings.dart';
 import 'package:fleet_monitor/models/alert_model.dart';
 import 'package:fleet_monitor/models/document_item_model.dart';
 import 'package:fleet_monitor/models/vehicle_record.dart';
 import 'package:fleet_monitor/repositorys/recharge_repository.dart';
 import 'package:fleet_monitor/services/fleet_ai_engine.dart';
+import 'package:fleet_monitor/widgets/recharge_sheet.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -94,5 +99,42 @@ void main() {
     expect(uri.queryParameters['pa'], 'vahan@okicici');
     expect(uri.queryParameters['am'], '1200.00');
     expect(uri.queryParameters['cu'], 'INR');
+  });
+
+  testWidgets('RechargeSheet hides currency pricing and UPI checkout on iOS (Guideline 3.1.1)', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      await tester.pumpWidget(
+        const MaterialApp(
+          localizationsDelegates: <LocalizationsDelegate<dynamic>>[
+            AppStrings.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: AppStrings.supportedLocales,
+          home: Scaffold(
+            body: RechargeSheet(
+              vehicles: <VehicleRecord>[
+                VehicleRecord(
+                  id: 1,
+                  deviceId: 10,
+                  registrationNumber: 'PB10HV7118',
+                  expiryDate: '2026-01-01',
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('Request GPS Hardware & SIM Extension'), findsOneWidget);
+      expect(find.text('Request Service Callback'), findsOneWidget);
+      expect(find.textContaining('₹'), findsNothing);
+      expect(find.text('Pay via UPI App'), findsNothing);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }
