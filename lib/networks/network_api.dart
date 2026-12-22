@@ -17,6 +17,7 @@ bool _isConnectionError(DioException e) =>
 
 const Map<String, dynamic> defaultHeader = <String, dynamic>{
   'Accept': 'application/json',
+  'X-Student-Google-Map': '1',
 };
 
 class NetworkApi {

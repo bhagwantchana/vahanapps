@@ -216,10 +216,14 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   /// refresh keep telemetry, gate status, Share card, and NativeVehicleMap live.
   Future<void> _load() async {
     try {
-      final result = await _vehicleRepository.fetchVehicles();
+      VehicleRecord? v;
+      try {
+        final result = await _vehicleRepository.fetchVehicles();
+        v = result.data.isNotEmpty ? result.data.first : null;
+      } on CachedFleetException catch (e) {
+        v = e.model.data.isNotEmpty ? e.model.data.first : null;
+      }
       if (!mounted) return;
-      VehicleRecord? v =
-          result.data.isNotEmpty ? result.data.first : null;
       if (v != null && v.imei.isNotEmpty) {
         try {
           final trackRes = await _trackRepository.fetchVehicleTrack(v.imei);
@@ -260,6 +264,9 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
               if (mounted) setState(() => _webLoading = true);
             },
             onPageFinished: (_) {
+              if (mounted) setState(() => _webLoading = false);
+            },
+            onWebResourceError: (_) {
               if (mounted) setState(() => _webLoading = false);
             },
           ),
