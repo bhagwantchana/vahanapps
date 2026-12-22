@@ -552,9 +552,13 @@ class _HomeScreenState extends State<HomeScreen> {
         listener: (context, state) {
           final dashboardVehicles =
               state.dashboardModel?.data?.vehicleList ?? <VehicleRecord>[];
+          final rechargeEnabled =
+              state.dashboardModel?.data?.appRechargeEnabled ?? true;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             _syncVehicleSetFromDashboard(dashboardVehicles);
-            unawaited(_maybeShowDailyExpiryPrompt(dashboardVehicles));
+            if (rechargeEnabled) {
+              unawaited(_maybeShowDailyExpiryPrompt(dashboardVehicles));
+            }
           });
         },
         builder: (context, state) {

@@ -1,5 +1,6 @@
 import 'package:fleet_monitor/constant/app_theme.dart';
 import 'package:fleet_monitor/cubits/alerts_cubit/alerts_cubit.dart';
+import 'package:fleet_monitor/cubits/home_cubit/home_cubit.dart';
 import 'package:fleet_monitor/cubits/single_track_cubit/single_track_cubit.dart';
 import 'package:fleet_monitor/cubits/vehicles_cubit/vehicle_cubit.dart';
 import 'package:fleet_monitor/l10n/app_strings.dart';
@@ -161,6 +162,14 @@ class _FleetAiScreenState extends State<FleetAiScreen> {
         );
         break;
       case 'recharge':
+        final rechargeEnabled = context
+                .read<HomeCubit>()
+                .state
+                .dashboardModel
+                ?.data
+                ?.appRechargeEnabled ??
+            true;
+        if (!rechargeEnabled) return;
         await RechargeSheet.show(
           context,
           vehicles: vehicles,

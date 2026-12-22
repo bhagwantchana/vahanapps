@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:fleet_monitor/constant/app_theme.dart';
+import 'package:fleet_monitor/cubits/home_cubit/home_cubit.dart';
 import 'package:fleet_monitor/cubits/vehicles_cubit/vehicle_cubit.dart';
 import 'package:fleet_monitor/cubits/vehicles_cubit/vehicle_state.dart';
 import 'package:fleet_monitor/l10n/app_strings.dart';
@@ -109,6 +110,8 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
           final active = vehicles
               .where((v) => v.daysToExpiry != null && !v.isExpired && !v.isExpiringSoon)
               .length;
+          final rechargeEnabled =
+              context.watch<HomeCubit>().state.dashboardModel?.data?.appRechargeEnabled ?? true;
 
           return RefreshIndicator(
             onRefresh: _refresh,
@@ -140,7 +143,7 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                   ],
                 ),
                 const SizedBox(height: 18),
-                if (expired + expiring > 0) ...<Widget>[
+                if (rechargeEnabled && expired + expiring > 0) ...<Widget>[
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
@@ -185,9 +188,9 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                     ),
                   )
                 else
-                  ...sorted.map((v) => _subscriptionCard(v, vehicles, strings)),
+                  ...sorted.map((v) => _subscriptionCard(v, vehicles, strings, rechargeEnabled)),
                 const SizedBox(height: 8),
-                _renewHint(vehicles, strings),
+                if (rechargeEnabled) _renewHint(vehicles, strings),
               ],
             ),
           );
@@ -243,6 +246,7 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     VehicleRecord vehicle,
     List<VehicleRecord> allVehicles,
     AppStrings strings,
+    bool rechargeEnabled,
   ) {
     final color = _statusColor(vehicle);
     final colorLight = _statusColorLight(vehicle);
@@ -370,7 +374,7 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                               ),
                             ),
                           ),
-                          if (vehicle.showExpiryBadge || vehicle.deviceId > 0) ...<Widget>[
+                          if (rechargeEnabled && (vehicle.showExpiryBadge || vehicle.deviceId > 0)) ...<Widget>[
                             const SizedBox(height: 6),
                             InkWell(
                               onTap: () => RechargeSheet.show(

@@ -38,6 +38,7 @@ class DashboardData {
   final String mobileMapProvider;
   final int mobileMapTrailMinutes;
   final int mobileMapTrailPoints;
+  final bool appRechargeEnabled;
   final UserProfileData? profile;
   final DashboardAnalytics analytics;
   final List<DashboardShortcut> reportShortcuts;
@@ -52,6 +53,7 @@ class DashboardData {
     this.mobileMapProvider = 'google',
     this.mobileMapTrailMinutes = 120,
     this.mobileMapTrailPoints = 25,
+    this.appRechargeEnabled = true,
     this.profile,
     this.analytics = const DashboardAnalytics(),
     this.reportShortcuts = const <DashboardShortcut>[],
@@ -86,6 +88,11 @@ class DashboardData {
       mobileMapProvider: toStringValue(json['mobile_map_provider'], fallback: 'google'),
       mobileMapTrailMinutes: toInt(json['mobile_map_trail_minutes'], fallback: 120),
       mobileMapTrailPoints: toInt(json['mobile_map_trail_points'], fallback: 25),
+      appRechargeEnabled: json['app_recharge_enabled'] == null
+          ? true
+          : (json['app_recharge_enabled'] == true ||
+              json['app_recharge_enabled'] == 1 ||
+              json['app_recharge_enabled'].toString() == '1'),
       profile: json['profile'] is Map<String, dynamic>
           ? UserProfileData.fromJson(json['profile'] as Map<String, dynamic>)
           : null,

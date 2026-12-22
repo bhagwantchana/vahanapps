@@ -5,6 +5,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:fleet_monitor/constant/app_theme.dart';
 import 'package:fleet_monitor/constant/preferences.dart';
 import 'package:fleet_monitor/constant/preferences_key.dart';
+import 'package:fleet_monitor/cubits/home_cubit/home_cubit.dart';
 import 'package:fleet_monitor/cubits/single_track_cubit/single_track_cubit.dart';
 import 'package:fleet_monitor/cubits/single_track_cubit/single_track_state.dart';
 import 'package:fleet_monitor/cubits/vehicles_cubit/vehicle_cubit.dart';
@@ -1805,7 +1806,14 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                     ],
                     const SizedBox(height: 6),
                     InkWell(
-                      onTap: vehicle.deviceId > 0
+                      onTap: (vehicle.deviceId > 0 &&
+                              (context
+                                      .read<HomeCubit>()
+                                      .state
+                                      .dashboardModel
+                                      ?.data
+                                      ?.appRechargeEnabled ??
+                                  true))
                           ? () {
                               final all = context
                                       .read<VehicleCubit>()
@@ -1848,7 +1856,14 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                                 ),
                               ),
                             ),
-                            if (vehicle.showExpiryBadge) ...<Widget>[
+                            if (vehicle.showExpiryBadge &&
+                                (context
+                                        .watch<HomeCubit>()
+                                        .state
+                                        .dashboardModel
+                                        ?.data
+                                        ?.appRechargeEnabled ??
+                                    true)) ...<Widget>[
                               const SizedBox(width: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(

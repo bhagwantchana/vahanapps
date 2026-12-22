@@ -7,6 +7,7 @@ import 'package:fleet_monitor/networks/network_api.dart';
 
 class RechargeOptions {
   const RechargeOptions({
+    this.rechargeEnabled = true,
     this.upiId = '',
     this.upiPayeeName = 'VahanConnect',
     this.annualPlanPriceInr = 1200,
@@ -15,6 +16,7 @@ class RechargeOptions {
     this.walletBalance = 0,
   });
 
+  final bool rechargeEnabled;
   final String upiId;
   final String upiPayeeName;
   final double annualPlanPriceInr;
@@ -26,7 +28,14 @@ class RechargeOptions {
 
   factory RechargeOptions.fromJson(Map<String, dynamic> json) {
     final price = toDouble(json['annual_plan_price_inr']);
+    final enabledRaw = json['recharge_enabled'];
+    final enabled = enabledRaw == null
+        ? true
+        : (enabledRaw == true ||
+            enabledRaw == 1 ||
+            enabledRaw.toString() == '1');
     return RechargeOptions(
+      rechargeEnabled: enabled,
       upiId: toStringValue(json['upi_id']).trim(),
       upiPayeeName: toStringValue(
         json['upi_payee_name'],

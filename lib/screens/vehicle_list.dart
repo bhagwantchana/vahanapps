@@ -477,6 +477,14 @@ class _VehicleListWidgetState extends State<VehicleListWidget> {
                       const SizedBox(height: 5),
                       GestureDetector(
                         onTap: () {
+                          final rechargeEnabled = context
+                                  .read<HomeCubit>()
+                                  .state
+                                  .dashboardModel
+                                  ?.data
+                                  ?.appRechargeEnabled ??
+                              true;
+                          if (!rechargeEnabled) return;
                           final all = context
                                   .read<VehicleCubit>()
                                   .state
