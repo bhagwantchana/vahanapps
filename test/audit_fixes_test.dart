@@ -14,6 +14,7 @@ import 'package:fleet_monitor/providers/login_provider.dart';
 import 'package:fleet_monitor/screens/login_screen.dart';
 import 'package:fleet_monitor/screens/student_map_screen.dart';
 import 'package:fleet_monitor/screens/vehicle_list.dart';
+import 'package:fleet_monitor/services/offline_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -191,6 +192,78 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.byType(StudentMapScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('StudentMapScreen shows telemetry pill, recenter & traffic buttons cleanly', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    await OfflineCache.saveVehicleList(<String, dynamic>{
+      'flag': 1,
+      'message': 'OK',
+      'data': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 32,
+          'v_name': 'BUS',
+          'v_registration_no': 'PB08FQ1048-B3',
+          'imei': '868720065148128',
+          'latitude': '31.326',
+          'longitude': '75.576',
+          'speed': '34',
+          'acc': '1',
+          'ts': nowMs,
+          'mobile_map_mode': 'native',
+          'mobile_map_provider': 'google',
+        },
+      ],
+    });
+
+    final authCubit = _FakeAuthCubit();
+    final homeCubit = _FakeHomeCubit();
+    final vehicleCubit = _FakeVehicleCubit();
+    final profileCubit = _FakeProfileCubit();
+    addTearDown(authCubit.close);
+    addTearDown(homeCubit.close);
+    addTearDown(vehicleCubit.close);
+    addTearDown(profileCubit.close);
+
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider<AuthCubit>.value(value: authCubit),
+          BlocProvider<HomeCubit>.value(value: homeCubit),
+          BlocProvider<VehicleCubit>.value(value: vehicleCubit),
+          BlocProvider<ProfileCubit>.value(value: profileCubit),
+        ],
+        child: const MaterialApp(
+          localizationsDelegates: <LocalizationsDelegate<dynamic>>[
+            AppStrings.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: AppStrings.supportedLocales,
+          home: StudentMapScreen(),
+        ),
+      ),
+    );
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('34 km/h'), findsOneWidget);
+    expect(find.text('Just now'), findsOneWidget);
+    expect(find.byIcon(Icons.my_location_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.traffic_rounded), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.my_location_rounded));
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.traffic_rounded));
+    await tester.pump();
+
     expect(tester.takeException(), isNull);
   });
 }

@@ -96,4 +96,33 @@ void main() {
       expect(clusters.last.count, 1);
     });
   });
+
+  group('extractTopOverspeedViolations', () {
+    test('groups consecutive samples and ranks top peaks descending', () {
+      final pts = <VehicleTrackPoint>[
+        const VehicleTrackPoint(latitude: 30.90, longitude: 75.80, speed: 45, createdAt: '2026-12-22 08:00:00'),
+        // Episode 1: peak 78 at index 2
+        const VehicleTrackPoint(latitude: 30.91, longitude: 75.81, speed: 72, createdAt: '2026-12-22 08:01:00'),
+        const VehicleTrackPoint(latitude: 30.92, longitude: 75.82, speed: 78, createdAt: '2026-12-22 08:01:20'),
+        const VehicleTrackPoint(latitude: 30.93, longitude: 75.83, speed: 55, createdAt: '2026-12-22 08:02:00'),
+        // Episode 2: peak 94 at index 5
+        const VehicleTrackPoint(latitude: 30.94, longitude: 75.84, speed: 88, createdAt: '2026-12-22 08:05:00'),
+        const VehicleTrackPoint(latitude: 30.95, longitude: 75.85, speed: 94, createdAt: '2026-12-22 08:05:15'),
+        // Episode 3 (same continuous speed > limit, separated by > 90s gap): peak 81 at index 6
+        const VehicleTrackPoint(latitude: 30.96, longitude: 75.86, speed: 81, createdAt: '2026-12-22 08:10:00'),
+      ];
+
+      final top = extractTopOverspeedViolations(
+        pts,
+        speedLimitKmh: 60,
+        maxViolations: 2,
+      );
+      expect(top.length, 2);
+      expect(top[0].peakSpeed, 94);
+      expect(top[0].pointIndex, 5);
+      expect(top[0].timeLabel, '08:05');
+      expect(top[1].peakSpeed, 81);
+      expect(top[1].pointIndex, 6);
+    });
+  });
 }

@@ -2,12 +2,16 @@ import 'dart:io';
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:fleet_monitor/constant/app_theme.dart';
+import 'package:fleet_monitor/cubits/vehicles_cubit/vehicle_cubit.dart';
 import 'package:fleet_monitor/models/report_model.dart';
 import 'package:fleet_monitor/models/model_helpers.dart';
+import 'package:fleet_monitor/models/vehicle_record.dart';
 import 'package:fleet_monitor/repositorys/report_repository.dart';
+import 'package:fleet_monitor/screens/trip_replay_screen.dart';
 import 'package:fleet_monitor/widgets/app_logo.dart';
 import 'package:fleet_monitor/widgets/drawer.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -239,6 +243,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                       children: <Widget>[
                         _buildDateRangeBar(report),
+                        if (report != null && !report.isEmpty) ...<Widget>[
+                          const SizedBox(height: 8),
+                          _buildOverspeedMapShortcut(report),
+                        ],
                         const SizedBox(height: 12),
                         if (report != null && report.isEmpty)
                           _buildEmptyState(report)
@@ -255,6 +263,68 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ),
               ],
             ),
+    );
+  }
+
+  Widget _buildOverspeedMapShortcut(ReportData report) {
+    VehicleRecord? matchedVehicle;
+    try {
+      final list =
+          context.read<VehicleCubit>().state.vechileListModel?.data ??
+              const <VehicleRecord>[];
+      if (_vehicleId > 0) {
+        matchedVehicle = list.where((v) => v.id == _vehicleId).firstOrNull;
+      } else if (list.length == 1) {
+        matchedVehicle = list.first;
+      }
+    } catch (_) {}
+
+    DateTime? parseStart(String ymd) {
+      if (ymd.trim().isEmpty) return null;
+      return DateTime.tryParse('${ymd.trim()}T00:00:00');
+    }
+
+    DateTime? parseEnd(String ymd) {
+      if (ymd.trim().isEmpty) return null;
+      return DateTime.tryParse('${ymd.trim()}T23:59:59');
+    }
+
+    final fromDt = parseStart(_fromDate ?? report.fromDate);
+    final toDt = parseEnd(_toDate ?? report.toDate);
+
+    return Align(
+      alignment: Alignment.centerRight,
+      child: TextButton.icon(
+        onPressed: () {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => TripReplayScreen(
+                initialVehicle: matchedVehicle,
+                initialFrom: fromDt,
+                initialTo: toDt,
+              ),
+            ),
+          );
+        },
+        icon: const Icon(LucideIcons.gauge, size: 15, color: Colors.redAccent),
+        label: Text(
+          matchedVehicle != null
+              ? 'View Overspeed Spots on Map (${matchedVehicle.displayName})'
+              : 'View Overspeed Spots on Replay Map',
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: AppTheme.primaryBlue,
+          ),
+        ),
+        style: TextButton.styleFrom(
+          backgroundColor: AppTheme.primaryBlue.withValues(alpha: 0.08),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
     );
   }
 

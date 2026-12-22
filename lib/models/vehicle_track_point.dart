@@ -276,3 +276,100 @@ List<BriefStopCluster> buildSmartReplayStops(
   );
   return capBriefStopClusters(clustered, maxClusters: maxMarkers);
 }
+
+/// Represents a distinct overspeed episode along a track history, pointing
+/// directly to the peak-speed GPS sample so the map can jump right to it.
+class OverspeedViolation {
+  const OverspeedViolation({
+    required this.pointIndex,
+    required this.point,
+    required this.peakSpeed,
+    required this.limitKmh,
+    this.sampleCount = 1,
+  });
+
+  final int pointIndex;
+  final VehicleTrackPoint point;
+  final int peakSpeed;
+  final int limitKmh;
+  final int sampleCount;
+
+  String get timeLabel {
+    final s = point.createdAt.trim();
+    return s.length >= 16 ? s.substring(11, 16) : s;
+  }
+}
+
+/// Groups consecutive overspeed pings into distinct episodes and returns the
+/// top [maxViolations] ranked by peak speed descending.
+List<OverspeedViolation> extractTopOverspeedViolations(
+  List<VehicleTrackPoint> points, {
+  int? speedLimitKmh,
+  int maxViolations = 5,
+}) {
+  if (points.isEmpty || maxViolations <= 0) return const <OverspeedViolation>[];
+  final limit = (speedLimitKmh != null && speedLimitKmh > 0) ? speedLimitKmh : 60;
+
+  DateTime? parseTs(String raw) {
+    final clean = raw.trim();
+    if (clean.isEmpty) return null;
+    return DateTime.tryParse(
+      clean.contains('T') ? clean : clean.replaceFirst(' ', 'T'),
+    );
+  }
+
+  final episodes = <OverspeedViolation>[];
+  int? epPeakIdx;
+  VehicleTrackPoint? epPeakPt;
+  var epPeakSpeed = 0.0;
+  var epCount = 0;
+  DateTime? epLastTs;
+
+  void flushEpisode() {
+    if (epPeakIdx != null && epPeakPt != null) {
+      episodes.add(
+        OverspeedViolation(
+          pointIndex: epPeakIdx!,
+          point: epPeakPt!,
+          peakSpeed: epPeakSpeed.round(),
+          limitKmh: limit,
+          sampleCount: epCount,
+        ),
+      );
+    }
+    epPeakIdx = null;
+    epPeakPt = null;
+    epPeakSpeed = 0.0;
+    epCount = 0;
+    epLastTs = null;
+  }
+
+  for (var i = 0; i < points.length; i++) {
+    final p = points[i];
+    if (!p.hasPoint || p.speed <= limit) {
+      flushEpisode();
+      continue;
+    }
+    final ts = parseTs(p.createdAt);
+    final gapTooLong =
+        ts != null && epLastTs != null && ts.difference(epLastTs!).inSeconds > 90;
+    if (gapTooLong) {
+      flushEpisode();
+    }
+    if (epPeakIdx == null || p.speed > epPeakSpeed) {
+      epPeakIdx = i;
+      epPeakPt = p;
+      epPeakSpeed = p.speed;
+    }
+    epCount++;
+    epLastTs = ts;
+  }
+  flushEpisode();
+
+  episodes.sort((a, b) {
+    final spd = b.peakSpeed.compareTo(a.peakSpeed);
+    if (spd != 0) return spd;
+    return a.pointIndex.compareTo(b.pointIndex);
+  });
+  return episodes.take(maxViolations).toList(growable: false);
+}

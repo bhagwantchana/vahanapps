@@ -63,6 +63,8 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   bool _forceNativeFallback = false;
   Timer? _webWatchdog;
   bool _loggingOut = false;
+  int _recenterTick = 0;
+  bool _trafficOn = false;
 
   // Live position + telemetry feed (SSE + lifecycle-aware silent fallback),
   // mirroring SingleTrackCubit so Share Live Bus, Gate Status, RouteProgress,
@@ -101,6 +103,11 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
       try {
         CustomNotificationSoundService().markLaunchGateOpen();
       } catch (_) {}
+    });
+    LocalStorage.readValue('map_traffic_on').then((v) {
+      if (mounted && v == '1' && !_trafficOn) {
+        setState(() => _trafficOn = true);
+      }
     });
     _load();
   }
@@ -665,6 +672,187 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     Navigator.pushReplacementNamed(context, LoginScreen.routeName);
   }
 
+  void _recenterMap() {
+    if (_webController != null && !_forceNativeFallback) {
+      _webController?.runJavaScript(
+        'if (typeof recenterOnVehicle === "function") recenterOnVehicle();',
+      );
+      return;
+    }
+    setState(() => _recenterTick++);
+  }
+
+  Future<void> _toggleTraffic() async {
+    final next = !_trafficOn;
+    setState(() => _trafficOn = next);
+    await LocalStorage.setValue('map_traffic_on', next ? '1' : '0');
+    if (_webController != null && !_forceNativeFallback) {
+      _webController?.runJavaScript(
+        'if (typeof toggleTraffic === "function") toggleTraffic(document.getElementById("trafficBtn"));',
+      );
+    }
+  }
+
+  Widget _buildMapActionButtons() {
+    final cardBg = Theme.of(context).cardTheme.color ?? Colors.white;
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Material(
+          color: cardBg,
+          shape: const CircleBorder(),
+          elevation: 4,
+          shadowColor: Colors.black38,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: _recenterMap,
+            child: const Tooltip(
+              message: 'Re-center on bus',
+              child: Padding(
+                padding: EdgeInsets.all(11),
+                child: Icon(
+                  Icons.my_location_rounded,
+                  color: AppTheme.primaryBlue,
+                  size: 20,
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Material(
+          color: _trafficOn ? AppTheme.primaryGreen : cardBg,
+          shape: const CircleBorder(),
+          elevation: 4,
+          shadowColor: Colors.black38,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: _toggleTraffic,
+            child: Tooltip(
+              message: 'Live traffic',
+              child: Padding(
+                padding: const EdgeInsets.all(11),
+                child: Icon(
+                  Icons.traffic_rounded,
+                  color: _trafficOn ? Colors.white : onSurface,
+                  size: 20,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLiveTelemetryPill(
+    VehicleRecord vehicle,
+    RouteProgress? progress,
+  ) {
+    final isOffline = vehicle.isLiveStale;
+    final speedKmh = vehicle.speed.round();
+    final isMoving = vehicle.isMoving && speedKmh > 0;
+    final String speedLabel = isOffline
+        ? 'Offline'
+        : (isMoving ? '$speedKmh km/h' : (vehicle.isIdle ? 'Idle' : 'Parked'));
+    final Color dotColor = isOffline
+        ? Colors.grey
+        : (isMoving
+            ? AppTheme.primaryGreen
+            : (vehicle.isIdle ? const Color(0xFFD97706) : Colors.redAccent));
+
+    String distLabel = '';
+    if (progress?.stopsAway == 0) {
+      distLabel = 'At stop';
+    } else if (progress?.distanceToTargetM != null &&
+        progress!.distanceToTargetM! > 0) {
+      distLabel = '${formatDistanceCompact(progress.distanceToTargetM!)} away';
+    }
+
+    final ago = vehicle.lastUpdateLabel;
+
+    return Material(
+      color: (Theme.of(context).cardTheme.color ?? Colors.white)
+          .withValues(alpha: 0.95),
+      borderRadius: BorderRadius.circular(14),
+      elevation: 3,
+      shadowColor: Colors.black26,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 3,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: dotColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  speedLabel,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
+            if (distLabel.isNotEmpty)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const Icon(
+                    LucideIcons.navigation,
+                    size: 11,
+                    color: AppTheme.primaryBlue,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    distLabel,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.primaryBlue,
+                    ),
+                  ),
+                ],
+              ),
+            if (ago.isNotEmpty && ago != '—')
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    LucideIcons.clock3,
+                    size: 11,
+                    color: Colors.grey.shade600,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    ago,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildMap() {
     // 1) Live web map (only when server instructs 'url' AND fallback hasn't
     //    triggered), isolated from parent overlay rebuilds + SafeArea so iOS
@@ -701,6 +889,9 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
         key: ValueKey<int>(_vehicle!.id),
         vehicles: <VehicleRecord>[_vehicle!],
         followVehicleId: _vehicle!.id,
+        recenterTick: _recenterTick,
+        showDefaultControls: false,
+        trafficEnabledOverride: _trafficOn,
         trailPoints: _liveTrail
             .map((p) => gmaps.LatLng(p.latitude, p.longitude))
             .toList(),
@@ -905,23 +1096,43 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Expanded(
-                      child: (progress != null &&
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          if (progress != null &&
                               (_routeStops.isNotEmpty ||
                                   chosenStop != null ||
-                                  (gateStatus?.hasBadge ?? false)))
-                          ? Align(
+                                  (gateStatus?.hasBadge ?? false))) ...<Widget>[
+                            Align(
                               alignment: Alignment.topLeft,
                               child: RouteProgressPill(
                                 progress: progress,
                                 gateStatus: gateStatus,
                                 compact: true,
                               ),
-                            )
-                          : const SizedBox.shrink(),
+                            ),
+                            if (_vehicle != null) const SizedBox(height: 6),
+                          ],
+                          if (_vehicle != null)
+                            Align(
+                              alignment: Alignment.topLeft,
+                              child: _buildLiveTelemetryPill(_vehicle!, progress),
+                            ),
+                        ],
+                      ),
                     ),
                     if (_vehicle != null) ...<Widget>[
                       const SizedBox(width: 8),
-                      _buildMyStopControl(_vehicle!),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: <Widget>[
+                          _buildMyStopControl(_vehicle!),
+                          const SizedBox(height: 10),
+                          _buildMapActionButtons(),
+                        ],
+                      ),
                     ],
                   ],
                 ),

@@ -45,15 +45,19 @@ class GoogleFleetMap extends StatefulWidget {
     this.trailSpeeds = const <double>[],
     this.stops = const <MapStopPin>[],
     this.bottomInset = 0,
+    this.showDefaultControls = true,
+    this.trafficEnabledOverride,
   });
 
-  /// Height of any overlay the HOST draws across the bottom of this map.
-  ///
-  /// The full-screen view lays a glass vehicle bar over the map, and it was
-  /// tall enough to swallow the Re-centre chip whole — the chip appeared on the
-  /// inline preview and seemed simply missing on full screen. Google's logo and
-  /// attribution live down there too and must not be covered either.
+  /// Bottom inset for overlays.
   final double bottomInset;
+
+  /// When false, hides the built-in top-right map buttons (used by host screens
+  /// that render their own custom controls like StudentMapScreen).
+  final bool showDefaultControls;
+
+  /// Optional external override for Google Maps live traffic layer.
+  final bool? trafficEnabledOverride;
 
   final List<VehicleRecord> vehicles;
 
@@ -591,7 +595,12 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
     if (oldWidget.fitKey != widget.fitKey ||
         oldWidget.recenterTick != widget.recenterTick) {
       _fitDone = false;
-      unawaited(_fitToFleet());
+      if (widget.followVehicleId != null &&
+          oldWidget.recenterTick != widget.recenterTick) {
+        _recenterOnVehicle();
+      } else {
+        unawaited(_fitToFleet());
+      }
     }
     // Start/stop the follow ticker + reset the playback buffer as follow mode
     // (or the followed vehicle) changes.
@@ -2225,7 +2234,7 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
           ),
           onTap: (_) => widget.onMapTap?.call(),
           mapType: _resolvedMapType,
-          trafficEnabled: _traffic,
+          trafficEnabled: widget.trafficEnabledOverride ?? _traffic,
           // No 3D building blocks. buildingsEnabled defaults to TRUE, and the
           // moment head-up mode tilts the camera (55 deg) Google extrudes every
           // structure into beige slabs that bury the roads and the vehicle —
@@ -2243,6 +2252,7 @@ class _GoogleFleetMapState extends State<GoogleFleetMap>
         ),
         // Map controls: theme picker, live traffic, snapshot-share, and (single
         // vehicle) 3D navigation mode.
+        if (widget.showDefaultControls)
         Positioned(
           top: 62,
           right: 12,

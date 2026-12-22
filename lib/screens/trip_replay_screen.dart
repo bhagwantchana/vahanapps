@@ -64,6 +64,8 @@ class _TripReplayScreenState extends State<TripReplayScreen>
   List<double> _cumKm = const <double>[];
   List<BriefStopPin> _briefStops = const <BriefStopPin>[];
   List<BriefStopCluster> _stopClusters = const <BriefStopCluster>[];
+  List<OverspeedViolation> _topOverspeeds = const <OverspeedViolation>[];
+  OverspeedViolation? _selectedOverspeed;
 
   // User-selected stop (stays pinned until closed) vs transient stop callout
   // popped automatically while animating past a major halt.
@@ -418,6 +420,8 @@ class _TripReplayScreenState extends State<TripReplayScreen>
       _cumKm = const <double>[];
       _briefStops = const <BriefStopPin>[];
       _stopClusters = const <BriefStopCluster>[];
+      _topOverspeeds = const <OverspeedViolation>[];
+      _selectedOverspeed = null;
       _selectedCluster = null;
       _autoPopupCluster = null;
       _currentIndex = 0;
@@ -437,6 +441,12 @@ class _TripReplayScreenState extends State<TripReplayScreen>
       final briefStops = extractBriefStops(fetched, minDwellSeconds: 120);
       final points = _compactPlaybackPoints(fetched);
       final clusters = buildSmartReplayStops(briefStops, maxMarkers: 6);
+      final overspeedLimit = vehicle.overspeedLimit > 0 ? vehicle.overspeedLimit : 60;
+      final topOverspeeds = extractTopOverspeedViolations(
+        points,
+        speedLimitKmh: overspeedLimit,
+        maxViolations: 5,
+      );
       final cum = _computeCumulativeKm(points);
 
       _stopClusters = clusters;
@@ -448,6 +458,7 @@ class _TripReplayScreenState extends State<TripReplayScreen>
         _cumKm = cum;
         _briefStops = briefStops;
         _stopClusters = clusters;
+        _topOverspeeds = topOverspeeds;
         _loading = false;
         _displayedBearing = _segmentBearing(0);
       });
@@ -776,6 +787,7 @@ class _TripReplayScreenState extends State<TripReplayScreen>
               _selectedCluster = cluster;
               _selectedClusterStopIndex = 0;
               _autoPopupCluster = null;
+              _selectedOverspeed = null;
               _currentIndex = targetIdx;
             });
             _rebuildPolylines();
@@ -785,7 +797,194 @@ class _TripReplayScreenState extends State<TripReplayScreen>
         ),
       );
     }
+    if (_selectedOverspeed != null) {
+      final v = _selectedOverspeed!;
+      out.add(
+        Marker(
+          markerId: const MarkerId('overspeed_focus'),
+          position: LatLng(v.point.latitude, v.point.longitude),
+          icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed),
+          zIndexInt: 5,
+          infoWindow: InfoWindow(
+            title: '${v.peakSpeed} km/h (Limit ${v.limitKmh})',
+            snippet: v.timeLabel.isNotEmpty ? 'At ${v.timeLabel}' : null,
+          ),
+        ),
+      );
+    }
     _staticMarkers = out;
+  }
+
+  Future<void> _jumpToOverspeed(OverspeedViolation violation) async {
+    _animController.stop();
+    _animController.value = 0;
+    setState(() {
+      _playing = false;
+      _followCar = false;
+      _selectedCluster = null;
+      _autoPopupCluster = null;
+      _selectedOverspeed = violation;
+      _currentIndex = violation.pointIndex.clamp(0, _points.length - 1);
+      _displayedBearing = _segmentBearing(_currentIndex);
+    });
+    _rebuildPolylines();
+    _rebuildStaticMarkers();
+    final ctrl = _mapController;
+    if (ctrl != null) {
+      _programmaticMove = true;
+      try {
+        await ctrl.animateCamera(
+          CameraUpdate.newLatLngZoom(
+            LatLng(violation.point.latitude, violation.point.longitude),
+            17,
+          ),
+        );
+      } catch (_) {}
+      Future<void>.delayed(const Duration(milliseconds: 700), () {
+        _programmaticMove = false;
+      });
+    }
+  }
+
+  void _showOverspeedSheet() {
+    if (_topOverspeeds.isEmpty) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.red.withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        LucideIcons.gauge,
+                        color: Colors.red,
+                        size: 18,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          const Text(
+                            'Top Overspeed Violations',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15,
+                            ),
+                          ),
+                          Text(
+                            'Tap any violation to jump directly to its map spot (>${_topOverspeeds.first.limitKmh} km/h)',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () => Navigator.of(ctx).pop(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: _topOverspeeds.length,
+                    separatorBuilder: (ctx, i) => const Divider(height: 1),
+                    itemBuilder: (_, index) {
+                      final v = _topOverspeeds[index];
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 4,
+                        ),
+                        leading: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: Colors.red.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            '${v.peakSpeed}',
+                            style: const TextStyle(
+                              color: Colors.red,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                        title: Row(
+                          children: <Widget>[
+                            Text(
+                              '#${index + 1} Peak ${v.peakSpeed} km/h',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            if (v.timeLabel.isNotEmpty)
+                              Text(
+                                '· ${v.timeLabel}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
+                          ],
+                        ),
+                        subtitle: LiveAddressText(
+                          latitude: v.point.latitude,
+                          longitude: v.point.longitude,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                        trailing: const Icon(
+                          Icons.my_location_rounded,
+                          color: AppTheme.primaryBlue,
+                          size: 18,
+                        ),
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          _jumpToOverspeed(v);
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   int _closestIndexForPoint(double lat, double lng) {
@@ -1091,6 +1290,45 @@ class _TripReplayScreenState extends State<TripReplayScreen>
             ],
           ),
         ),
+        if (_topOverspeeds.isNotEmpty)
+          Positioned(
+            top: 64,
+            left: 10,
+            child: Material(
+              color: Colors.red.shade600,
+              borderRadius: BorderRadius.circular(20),
+              elevation: 4,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: _showOverspeedSheet,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 7,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      const Icon(
+                        LucideIcons.gauge,
+                        size: 14,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '${_topOverspeeds.length} Overspeed · ${_topOverspeeds.first.peakSpeed} km/h',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         if (!_followCar && _playing)
           Positioned(
             right: 12,
